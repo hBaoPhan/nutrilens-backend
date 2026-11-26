@@ -19,7 +19,7 @@ spring:
         - id: auth-service
           uri: lb://AUTH-SERVICE
           predicates:
-            - Path=/api/auth/**, /api/v1/auth/**
+            - Path=/api/v1/auth/**
           filters:
             - name: RequestRateLimiter
               args:
@@ -31,25 +31,25 @@ spring:
         - id: recommendation-service
           uri: lb://RECOMMENDATION-SERVICE
           predicates:
-            - Path=/api/recommendations/**, /api/v1/recommendations/**, /api/nutrition/recommendations/**, /api/v1/nutrition/recommendations/**
+            - Path=/api/v1/nutrition/recommendations/**
 
         # 3. Meal Service Route (Must be BEFORE nutrition-service)
         - id: meal-service
           uri: lb://MEAL-SERVICE
           predicates:
-            - Path=/api/meal-logs/**, /api/v1/meal-logs/**, /api/nutrition/meal-logs/**, /api/v1/nutrition/meal-logs/**, /api/admin/stats/**, /api/v1/admin/stats/**
+            - Path=/api/v1/nutrition/meal-logs/**, /api/v1/admin/stats/**
 
         # 4. Nutrition Service Route
         - id: nutrition-service
           uri: lb://NUTRITION-SERVICE
           predicates:
-            - Path=/api/nutrition/**, /api/v1/nutrition/**, /api/admin/foods/**, /api/v1/admin/foods/**, /api/tips/**, /api/v1/tips/**
+            - Path=/api/v1/nutrition/**, /api/v1/admin/foods/**, /api/v1/tips/**
 
         # 5. Python FastAPI AI Service Route (with Redis Rate Limiting)
         - id: ai-service
           uri: ${AI_SERVICE_URL:http://localhost:8000}
           predicates:
-            - Path=/api/ai/**, /predict/**, /api/vision/**, /api/v1/vision/**, /api/chatbot/**, /api/v1/chatbot/**
+            - Path=/api/v1/vision/**, /api/v1/chatbot/**
           filters:
             - name: RequestRateLimiter
               args:

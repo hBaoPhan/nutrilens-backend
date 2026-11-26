@@ -17,19 +17,19 @@ import java.util.Map;
 @FeignClient(name = "nutrition-service", fallback = NutritionServiceClient.NutritionServiceClientFallback.class)
 public interface NutritionServiceClient {
 
-    @GetMapping("/api/nutrition/internal/foods/{foodCode}")
+    @GetMapping("/api/v1/nutrition/internal/foods/{foodCode}")
     FoodItemDTO getFoodByCode(@PathVariable("foodCode") String foodCode);
 
-    @PostMapping("/api/nutrition/internal/foods/batch")
+    @PostMapping("/api/v1/nutrition/internal/foods/batch")
     List<FoodItemDTO> getFoodsByCodes(@RequestBody List<String> foodCodes);
 
-    @GetMapping("/api/nutrition/internal/foods/id/{id}")
+    @GetMapping("/api/v1/nutrition/internal/foods/id/{id}")
     FoodItemDTO getFoodById(@PathVariable("id") Long id);
 
-    @GetMapping("/api/nutrition/internal/stats/counts")
+    @GetMapping("/api/v1/nutrition/internal/stats/counts")
     Map<String, Long> getNutritionCounts();
 
-    @GetMapping("/api/nutrition/internal/resolve")
+    @GetMapping("/api/v1/nutrition/internal/resolve")
     NutritionResolutionDTO resolveFood(
             @RequestParam("foodCode") String foodCode,
             @RequestParam("volumeCm3") Double volumeCm3,

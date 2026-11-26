@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
-@RequestMapping({"/api/nutrition/tips", "/api/v1/nutrition/tips", "/api/v1/tips", "/api/tips"})
+@RequestMapping("/api/v1/tips")
 @RequiredArgsConstructor
 @Slf4j
 public class NutritionTipController {

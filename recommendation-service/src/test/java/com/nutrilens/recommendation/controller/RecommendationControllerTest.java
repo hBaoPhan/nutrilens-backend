@@ -34,7 +34,7 @@ class RecommendationControllerTest {
 
     @Test
     void getNextMealRecommendation_blocksIdorForRegularUser() throws Exception {
-        mockMvc.perform(get("/api/v1/recommendations/next-meal")
+        mockMvc.perform(get("/api/v1/nutrition/recommendations/next-meal")
                         .param("username", "admin")
                         .header(SecurityHeaderUtils.HEADER_USER_USERNAME, "baophan")
                         .header(SecurityHeaderUtils.HEADER_USER_ROLE, "ROLE_USER"))
@@ -49,7 +49,7 @@ class RecommendationControllerTest {
                         .recommendedDish("Phở Bò")
                         .build());
 
-        mockMvc.perform(get("/api/v1/recommendations/next-meal")
+        mockMvc.perform(get("/api/v1/nutrition/recommendations/next-meal")
                         .header(SecurityHeaderUtils.HEADER_USER_USERNAME, "baophan")
                         .header(SecurityHeaderUtils.HEADER_USER_ROLE, "ROLE_USER"))
                 .andExpect(status().isOk())

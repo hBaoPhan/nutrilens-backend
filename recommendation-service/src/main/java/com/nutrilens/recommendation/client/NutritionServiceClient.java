@@ -13,7 +13,7 @@ import java.util.List;
 @FeignClient(name = "nutrition-service", fallback = NutritionServiceClientFallback.class)
 public interface NutritionServiceClient {
 
-    @GetMapping("/api/nutrition/internal/foods")
+    @GetMapping("/api/v1/nutrition/internal/foods")
     List<FoodItemDTO> getFoods(@RequestParam(value = "category", required = false) String category);
 }
 

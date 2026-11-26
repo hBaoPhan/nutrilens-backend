@@ -5,6 +5,7 @@ import com.nutrilens.common.dto.response.NutritionResolutionDTO;
 import com.nutrilens.common.security.SecurityHeaderUtils;
 import com.nutrilens.nutrition.dto.*;
 import com.nutrilens.nutrition.service.NutritionEngineService;
+import io.swagger.v3.oas.annotations.Hidden;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -16,7 +17,7 @@ import java.util.List;
 import java.util.Map;
 
 @RestController
-@RequestMapping({"/api/nutrition", "/api/v1/nutrition"})
+@RequestMapping("/api/v1/nutrition")
 @RequiredArgsConstructor
 @Slf4j
 public class NutritionEngineController {
@@ -26,7 +27,7 @@ public class NutritionEngineController {
     @Value("${security.internal-token}")
     private String internalServiceToken;
 
-    @PostMapping({"/resolve-volume", "/volumetric-analyze"})
+    @PostMapping("/volumetric-analyze")
     public ResponseEntity<NutritionAnalysisResponseDTO> resolveVolume(
             @Valid @RequestBody VolumetricNutritionRequestDTO request) {
         log.info("[NUTRITION SERVICE] Resolving volume for food code: {}, volume: {} cm3", request.getFoodCode(), request.getVolumeCm3());
@@ -34,7 +35,7 @@ public class NutritionEngineController {
         return ResponseEntity.ok(response);
     }
 
-    @PostMapping({"/resolve-volume-multi", "/multi-volumetric-analyze"})
+    @PostMapping("/multi-volumetric-analyze")
     public ResponseEntity<MultiNutritionAnalysisResponseDTO> resolveVolumeMulti(
             @Valid @RequestBody MultiVolumetricNutritionRequestDTO request) {
         log.info("[NUTRITION SERVICE] Resolving multi-component volume (count: {})", request.getComponents().size());
@@ -52,6 +53,7 @@ public class NutritionEngineController {
     // =========================================================================
     // Internal Microservice Endpoints (Invoked via OpenFeign)
     // =========================================================================
+    @Hidden
     @GetMapping("/internal/foods")
     public ResponseEntity<List<FoodItemDTO>> getAllInternalFoods(
             @RequestParam(required = false, defaultValue = "ALL") String category,
@@ -61,6 +63,7 @@ public class NutritionEngineController {
         return ResponseEntity.ok(dtos);
     }
 
+    @Hidden
     @PostMapping("/internal/foods/batch")
     public ResponseEntity<List<FoodItemDTO>> getInternalFoodsBatch(
             @RequestBody List<String> foodCodes,
@@ -69,6 +72,7 @@ public class NutritionEngineController {
         return ResponseEntity.ok(nutritionEngineService.getFoodsByCodes(foodCodes));
     }
 
+    @Hidden
     @GetMapping("/internal/stats/counts")
     public ResponseEntity<Map<String, Long>> getInternalStatsCounts(
             @RequestHeader(value = SecurityHeaderUtils.HEADER_INTERNAL_TOKEN, required = false) String internalToken) {
@@ -76,6 +80,7 @@ public class NutritionEngineController {
         return ResponseEntity.ok(nutritionEngineService.getActiveCounts());
     }
 
+    @Hidden
     @GetMapping("/internal/foods/{foodCode}")
     public ResponseEntity<FoodItemDTO> getInternalFoodByCode(
             @PathVariable String foodCode,
@@ -85,6 +90,7 @@ public class NutritionEngineController {
         return ResponseEntity.ok(dto);
     }
 
+    @Hidden
     @GetMapping("/internal/foods/id/{id}")
     public ResponseEntity<FoodItemDTO> getInternalFoodById(
             @PathVariable Long id,
@@ -94,6 +100,7 @@ public class NutritionEngineController {
         return ResponseEntity.ok(dto);
     }
 
+    @Hidden
     @GetMapping("/internal/resolve")
     public ResponseEntity<NutritionResolutionDTO> getInternalResolvedFood(
             @RequestParam String foodCode,

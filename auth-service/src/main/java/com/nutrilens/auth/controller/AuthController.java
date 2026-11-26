@@ -7,6 +7,7 @@ import com.nutrilens.auth.dto.UpdateProfileRequestDTO;
 import com.nutrilens.auth.service.AuthService;
 import com.nutrilens.common.dto.response.UserSummaryDTO;
 import com.nutrilens.common.security.SecurityHeaderUtils;
+import io.swagger.v3.oas.annotations.Hidden;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -17,7 +18,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping({"/api/auth", "/api/v1/auth"})
+@RequestMapping("/api/v1/auth")
 @RequiredArgsConstructor
 @Slf4j
 public class AuthController {
@@ -43,7 +44,7 @@ public class AuthController {
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
-    @GetMapping({"/profile", "/me"})
+    @GetMapping("/profile")
     public ResponseEntity<AuthResponseDTO> getProfile(
             @RequestParam(required = false) String username,
             @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_USERNAME, required = false) String gatewayUsername,
@@ -59,6 +60,14 @@ public class AuthController {
         profile.setSuccess(true);
         profile.setMessage("User profile retrieved");
         return ResponseEntity.ok(profile);
+    }
+
+    @GetMapping("/me")
+    public ResponseEntity<AuthResponseDTO> getCurrentAuthenticatedUser(
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_USERNAME, required = false) String gatewayUsername,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_ROLE, required = false) String gatewayRole,
+            Authentication authentication) {
+        return getProfile(null, gatewayUsername, gatewayRole, authentication);
     }
 
     @PutMapping("/profile")
@@ -83,6 +92,7 @@ public class AuthController {
     // =========================================================================
     // Internal Microservice Endpoints (Invoked via OpenFeign / AI Service)
     // =========================================================================
+    @Hidden
     @GetMapping("/internal/users/{username}")
     public ResponseEntity<UserSummaryDTO> getInternalUserSummary(
             @PathVariable String username,
@@ -92,6 +102,7 @@ public class AuthController {
         return ResponseEntity.ok(summary);
     }
 
+    @Hidden
     @GetMapping("/internal/users/id/{id}")
     public ResponseEntity<UserSummaryDTO> getInternalUserSummaryById(
             @PathVariable Long id,
@@ -101,6 +112,7 @@ public class AuthController {
         return ResponseEntity.ok(summary);
     }
 
+    @Hidden
     @GetMapping("/internal/users/count")
     public ResponseEntity<Long> countActiveUsers(
             @RequestHeader(value = SecurityHeaderUtils.HEADER_INTERNAL_TOKEN, required = false) String internalToken) {

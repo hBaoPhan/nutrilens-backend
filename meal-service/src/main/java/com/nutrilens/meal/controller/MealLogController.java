@@ -6,6 +6,7 @@ import com.nutrilens.meal.dto.AdminSystemStatsResponseDTO;
 import com.nutrilens.meal.dto.CreateMealLogRequestDTO;
 import com.nutrilens.meal.dto.MealLogResponseDTO;
 import com.nutrilens.meal.service.MealLogService;
+import io.swagger.v3.oas.annotations.Hidden;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -30,7 +31,7 @@ public class MealLogController {
     @Value("${security.internal-token}")
     private String internalServiceToken;
 
-    @GetMapping({"/api/meal-logs", "/api/v1/nutrition/meal-logs"})
+    @GetMapping("/api/v1/nutrition/meal-logs")
     public ResponseEntity<List<MealLogResponseDTO>> getMealLogs(
             @RequestParam(required = false) Long userId,
             @RequestParam(required = false) String username,
@@ -84,7 +85,7 @@ public class MealLogController {
                 .body(logs);
     }
 
-    @GetMapping({"/api/meal-logs/{id}", "/api/v1/nutrition/meal-logs/{id}"})
+    @GetMapping("/api/v1/nutrition/meal-logs/{id}")
     public ResponseEntity<MealLogResponseDTO> getMealLogById(
             @PathVariable Long id,
             @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_USERNAME, required = false) String gatewayUsername,
@@ -94,7 +95,7 @@ public class MealLogController {
         return ResponseEntity.ok(mealLog);
     }
 
-    @PostMapping({"/api/meal-logs", "/api/v1/nutrition/meal-logs"})
+    @PostMapping("/api/v1/nutrition/meal-logs")
     public ResponseEntity<MealLogResponseDTO> createMealLog(
             @Valid @RequestBody CreateMealLogRequestDTO request,
             @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_USERNAME, required = false) String gatewayUsername,
@@ -117,7 +118,8 @@ public class MealLogController {
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
-    @GetMapping("/api/meal-logs/internal/today-calories")
+    @Hidden
+    @GetMapping("/api/v1/meal-logs/internal/today-calories")
     public ResponseEntity<BigDecimal> getTodayCalories(
             @RequestParam String username,
             @RequestHeader(value = SecurityHeaderUtils.HEADER_INTERNAL_TOKEN, required = false) String internalToken) {
@@ -126,7 +128,7 @@ public class MealLogController {
         return ResponseEntity.ok(totalToday);
     }
 
-    @GetMapping({"/api/admin/stats", "/api/v1/admin/stats"})
+    @GetMapping("/api/v1/admin/stats")
     public ResponseEntity<AdminSystemStatsResponseDTO> getAdminStats(
             @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_ROLE, required = false) String gatewayRole) {
         SecurityHeaderUtils.requireRole(gatewayRole, SecurityHeaderUtils.ROLE_ADMIN);

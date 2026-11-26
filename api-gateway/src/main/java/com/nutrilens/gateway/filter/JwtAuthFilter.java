@@ -43,11 +43,7 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
     }
 
     private static final List<String> PUBLIC_GET_EXACT_OR_PREFIX = List.of(
-            "/api/nutrition/foods",
             "/api/v1/nutrition/foods",
-            "/api/nutrition/tips",
-            "/api/v1/nutrition/tips",
-            "/api/tips",
             "/api/v1/tips",
             "/swagger-ui",
             "/swagger-ui.html",
@@ -58,22 +54,11 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
     );
 
     private static final List<String> PUBLIC_POST_PATHS = List.of(
-            "/api/auth/login",
             "/api/v1/auth/login",
-            "/api/auth/register",
             "/api/v1/auth/register",
-            "/api/nutrition/resolve-volume",
-            "/api/v1/nutrition/resolve-volume",
-            "/api/nutrition/volumetric-analyze",
             "/api/v1/nutrition/volumetric-analyze",
-            "/api/nutrition/resolve-volume-multi",
-            "/api/v1/nutrition/resolve-volume-multi",
-            "/api/nutrition/multi-volumetric-analyze",
             "/api/v1/nutrition/multi-volumetric-analyze",
-            "/api/v1/vision/segment",
-            "/api/vision/segment",
-            "/api/ai/",
-            "/predict"
+            "/api/v1/vision/segment"
     );
 
     @Override
@@ -191,24 +176,18 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
     }
 
     private boolean isAdminOnlyPath(String path) {
-        return path.startsWith("/api/admin/")
-                || path.startsWith("/api/v1/admin/")
-                || path.startsWith("/api/meal-logs/admin/")
-                || path.startsWith("/api/v1/meal-logs/admin/");
+        return path.startsWith("/api/v1/admin/");
     }
 
     private boolean isTipsMutation(HttpMethod method, String path) {
         if (method == null || HttpMethod.GET.equals(method) || HttpMethod.HEAD.equals(method) || HttpMethod.OPTIONS.equals(method)) {
             return false;
         }
-        return path.equals("/api/tips") || path.startsWith("/api/tips/")
-                || path.equals("/api/v1/tips") || path.startsWith("/api/v1/tips/")
-                || path.equals("/api/nutrition/tips") || path.startsWith("/api/nutrition/tips/")
-                || path.equals("/api/v1/nutrition/tips") || path.startsWith("/api/v1/nutrition/tips/");
+        return path.equals("/api/v1/tips") || path.startsWith("/api/v1/tips/");
     }
 
     private boolean isNutritionistPath(String path) {
-        return path.startsWith("/api/nutritionist/") || path.startsWith("/api/v1/nutritionist/");
+        return path.startsWith("/api/v1/nutritionist/");
     }
 
     private Mono<Void> onError(ServerWebExchange exchange, String message, HttpStatus httpStatus) {

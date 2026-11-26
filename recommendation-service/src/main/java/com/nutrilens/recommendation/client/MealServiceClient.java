@@ -10,7 +10,7 @@ import java.math.BigDecimal;
 @FeignClient(name = "meal-service", fallback = MealServiceClientFallback.class)
 public interface MealServiceClient {
 
-    @GetMapping("/api/meal-logs/internal/today-calories")
+    @GetMapping("/api/v1/meal-logs/internal/today-calories")
     BigDecimal getTodayCalories(@RequestParam("username") String username);
 }
 

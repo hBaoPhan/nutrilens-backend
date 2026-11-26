@@ -11,10 +11,10 @@ import java.math.BigDecimal;
 @FeignClient(name = "auth-service", fallback = AuthServiceClientFallback.class)
 public interface AuthServiceClient {
 
-    @GetMapping("/api/auth/internal/users/{username}")
+    @GetMapping("/api/v1/auth/internal/users/{username}")
     UserSummaryDTO getUserSummary(@PathVariable("username") String username);
 
-    @GetMapping("/api/auth/internal/users/id/{id}")
+    @GetMapping("/api/v1/auth/internal/users/id/{id}")
     UserSummaryDTO getUserSummaryById(@PathVariable("id") Long id);
 }
 

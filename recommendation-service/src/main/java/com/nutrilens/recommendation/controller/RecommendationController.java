@@ -9,18 +9,14 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
+@RequestMapping("/api/v1/nutrition/recommendations")
 @RequiredArgsConstructor
 @Slf4j
 public class RecommendationController {
 
     private final MealRecommendationService mealRecommendationService;
 
-    @GetMapping({
-            "/api/recommendations/next-meal",
-            "/api/v1/recommendations/next-meal",
-            "/api/nutrition/recommendations/next-meal",
-            "/api/v1/nutrition/recommendations/next-meal"
-    })
+    @GetMapping("/next-meal")
     public ResponseEntity<MealRecommendationResponseDTO> getNextMealRecommendation(
             @RequestParam(required = false) String username,
             @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_USERNAME, required = false) String authUser,
