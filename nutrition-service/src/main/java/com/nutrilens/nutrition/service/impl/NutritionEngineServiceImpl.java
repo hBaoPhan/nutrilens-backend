@@ -7,16 +7,20 @@ import com.nutrilens.common.exception.EntityNotFoundException;
 import com.nutrilens.nutrition.dto.*;
 import com.nutrilens.nutrition.entity.FoodDensity;
 import com.nutrilens.nutrition.repository.FoodDensityRepository;
+import com.nutrilens.nutrition.repository.NutritionTipRepository;
 import com.nutrilens.nutrition.service.NutritionEngineService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 @Service
@@ -25,6 +29,7 @@ import java.util.stream.Collectors;
 public class NutritionEngineServiceImpl implements NutritionEngineService {
 
     private final FoodDensityRepository foodDensityRepository;
+    private final NutritionTipRepository nutritionTipRepository;
 
     private static final BigDecimal RUNNING_MET = BigDecimal.valueOf(8.3);
     private static final BigDecimal WALKING_MET = BigDecimal.valueOf(3.8);
@@ -34,6 +39,7 @@ public class NutritionEngineServiceImpl implements NutritionEngineService {
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(value = "activeFoods", key = "#category == null ? 'ALL' : #category.trim().toUpperCase()")
     public List<FoodItemResponseDTO> getActiveFoods(String category) {
         List<FoodDensity> foods = (category != null && !category.isBlank() && !category.equalsIgnoreCase("ALL"))
                 ? foodDensityRepository.findAllByCategoryIgnoreCaseAndIsActiveTrue(category.trim())
@@ -44,6 +50,7 @@ public class NutritionEngineServiceImpl implements NutritionEngineService {
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(value = "activeFoodDTOs", key = "#category == null ? 'ALL' : #category.trim().toUpperCase()")
     public List<FoodItemDTO> getActiveFoodDTOs(String category) {
         List<FoodDensity> foods = (category != null && !category.isBlank() && !category.equalsIgnoreCase("ALL"))
                 ? foodDensityRepository.findAllByCategoryIgnoreCaseAndIsActiveTrue(category.trim())
@@ -158,6 +165,35 @@ public class NutritionEngineServiceImpl implements NutritionEngineService {
 
     @Override
     @Transactional(readOnly = true)
+    public List<FoodItemDTO> getFoodsByCodes(List<String> foodCodes) {
+        if (foodCodes == null || foodCodes.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> cleaned = foodCodes.stream()
+                .filter(c -> c != null && !c.isBlank())
+                .map(c -> c.trim().toUpperCase())
+                .distinct()
+                .collect(Collectors.toList());
+        if (cleaned.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return foodDensityRepository.findByFoodCodeInAndIsActiveTrue(cleaned).stream()
+                .map(this::mapToFoodItemDTO)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<String, Long> getActiveCounts() {
+        return Map.of(
+                "totalFoods", foodDensityRepository.countByIsActiveTrue(),
+                "totalTips", nutritionTipRepository.countByIsActiveTrue()
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @Cacheable(value = "foodByCode", key = "#foodCode == null ? '' : #foodCode.trim().toUpperCase()")
     public FoodItemDTO getFoodByCode(String foodCode) {
         FoodDensity food = foodDensityRepository.findByFoodCodeAndIsActiveTrue(foodCode)
                 .orElseThrow(() -> new EntityNotFoundException("Food code not found: " + foodCode));
@@ -230,34 +266,7 @@ public class NutritionEngineServiceImpl implements NutritionEngineService {
     }
 
     private FoodItemResponseDTO mapToFoodItemResponse(FoodDensity food) {
-        BigDecimal weight = food.getServingWeightG() != null ? food.getServingWeightG() : BigDecimal.valueOf(100);
-        BigDecimal factor = weight.divide(BigDecimal.valueOf(100), 4, RoundingMode.HALF_UP);
-
-        return FoodItemResponseDTO.builder()
-                .id(food.getId())
-                .foodCode(food.getFoodCode())
-                .name(food.getDisplayName())
-                .displayName(food.getDisplayName())
-                .category(food.getCategory())
-                .foodType(food.getFoodType())
-                .densityGPerCm3(food.getDensityGramsPerCm3())
-                .densityGramsPerCm3(food.getDensityGramsPerCm3())
-                .kcalPer100g(food.getKcalPer100g())
-                .proteinPer100g(food.getProteinPer100g())
-                .carbPer100g(food.getCarbPer100g())
-                .fatPer100g(food.getFatPer100g())
-                .kcal(food.getKcalPer100g().multiply(factor).setScale(0, RoundingMode.HALF_UP))
-                .weightG(weight)
-                .volumeCm3(food.getServingVolumeCm3() != null ? food.getServingVolumeCm3() : BigDecimal.valueOf(150))
-                .proteinG(food.getProteinPer100g().multiply(factor).setScale(0, RoundingMode.HALF_UP))
-                .carbsG(food.getCarbPer100g().multiply(factor).setScale(0, RoundingMode.HALF_UP))
-                .fatG(food.getFatPer100g().multiply(factor).setScale(0, RoundingMode.HALF_UP))
-                .emoji(food.getEmoji() != null ? food.getEmoji() : "🥗")
-                .iconType(food.getIconType() != null ? food.getIconType() : "salad")
-                .iconBgColor(food.getIconBgColor() != null ? food.getIconBgColor() : "#FFEFE6")
-                .iconColor(food.getIconColor() != null ? food.getIconColor() : "#F37340")
-                .isHighlightedMore(Boolean.TRUE.equals(food.getIsHighlightedMore()))
-                .build();
+        return AdminFoodServiceImpl.mapToFoodItemResponse(food);
     }
 
     private FoodItemDTO mapToFoodItemDTO(FoodDensity food) {

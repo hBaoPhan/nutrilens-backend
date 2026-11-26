@@ -11,4 +11,5 @@ public interface NutritionTipRepository extends JpaRepository<NutritionTip, Long
     List<NutritionTip> findAllByIsActiveTrue();
     List<NutritionTip> findAllByTargetGoalIgnoreCaseAndIsActiveTrue(String targetGoal);
     List<NutritionTip> findAllByCategoryIgnoreCaseAndIsActiveTrue(String category);
+    long countByIsActiveTrue();
 }

@@ -1,17 +1,19 @@
 package com.nutrilens.nutrition.controller;
 
-import com.nutrilens.common.dto.response.ApiResponse;
 import com.nutrilens.common.dto.response.FoodItemDTO;
 import com.nutrilens.common.dto.response.NutritionResolutionDTO;
+import com.nutrilens.common.security.SecurityHeaderUtils;
 import com.nutrilens.nutrition.dto.*;
 import com.nutrilens.nutrition.service.NutritionEngineService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping({"/api/nutrition", "/api/v1/nutrition"})
@@ -20,6 +22,9 @@ import java.util.List;
 public class NutritionEngineController {
 
     private final NutritionEngineService nutritionEngineService;
+
+    @Value("${security.internal-token}")
+    private String internalServiceToken;
 
     @PostMapping({"/resolve-volume", "/volumetric-analyze"})
     public ResponseEntity<NutritionAnalysisResponseDTO> resolveVolume(
@@ -49,19 +54,42 @@ public class NutritionEngineController {
     // =========================================================================
     @GetMapping("/internal/foods")
     public ResponseEntity<List<FoodItemDTO>> getAllInternalFoods(
-            @RequestParam(required = false, defaultValue = "ALL") String category) {
+            @RequestParam(required = false, defaultValue = "ALL") String category,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_INTERNAL_TOKEN, required = false) String internalToken) {
+        SecurityHeaderUtils.assertInternalToken(internalToken, internalServiceToken);
         List<FoodItemDTO> dtos = nutritionEngineService.getActiveFoodDTOs(category);
         return ResponseEntity.ok(dtos);
     }
 
+    @PostMapping("/internal/foods/batch")
+    public ResponseEntity<List<FoodItemDTO>> getInternalFoodsBatch(
+            @RequestBody List<String> foodCodes,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_INTERNAL_TOKEN, required = false) String internalToken) {
+        SecurityHeaderUtils.assertInternalToken(internalToken, internalServiceToken);
+        return ResponseEntity.ok(nutritionEngineService.getFoodsByCodes(foodCodes));
+    }
+
+    @GetMapping("/internal/stats/counts")
+    public ResponseEntity<Map<String, Long>> getInternalStatsCounts(
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_INTERNAL_TOKEN, required = false) String internalToken) {
+        SecurityHeaderUtils.assertInternalToken(internalToken, internalServiceToken);
+        return ResponseEntity.ok(nutritionEngineService.getActiveCounts());
+    }
+
     @GetMapping("/internal/foods/{foodCode}")
-    public ResponseEntity<FoodItemDTO> getInternalFoodByCode(@PathVariable String foodCode) {
+    public ResponseEntity<FoodItemDTO> getInternalFoodByCode(
+            @PathVariable String foodCode,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_INTERNAL_TOKEN, required = false) String internalToken) {
+        SecurityHeaderUtils.assertInternalToken(internalToken, internalServiceToken);
         FoodItemDTO dto = nutritionEngineService.getFoodByCode(foodCode);
         return ResponseEntity.ok(dto);
     }
 
     @GetMapping("/internal/foods/id/{id}")
-    public ResponseEntity<FoodItemDTO> getInternalFoodById(@PathVariable Long id) {
+    public ResponseEntity<FoodItemDTO> getInternalFoodById(
+            @PathVariable Long id,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_INTERNAL_TOKEN, required = false) String internalToken) {
+        SecurityHeaderUtils.assertInternalToken(internalToken, internalServiceToken);
         FoodItemDTO dto = nutritionEngineService.getFoodById(id);
         return ResponseEntity.ok(dto);
     }
@@ -71,7 +99,9 @@ public class NutritionEngineController {
             @RequestParam String foodCode,
             @RequestParam(required = false, defaultValue = "150.0") Double volumeCm3,
             @RequestParam(required = false, defaultValue = "1.0") Double portionRatio,
-            @RequestParam(required = false, defaultValue = "65.0") Double userWeightKg) {
+            @RequestParam(required = false, defaultValue = "65.0") Double userWeightKg,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_INTERNAL_TOKEN, required = false) String internalToken) {
+        SecurityHeaderUtils.assertInternalToken(internalToken, internalServiceToken);
         NutritionResolutionDTO dto = nutritionEngineService.resolveSingleFood(foodCode, volumeCm3, portionRatio, userWeightKg);
         return ResponseEntity.ok(dto);
     }

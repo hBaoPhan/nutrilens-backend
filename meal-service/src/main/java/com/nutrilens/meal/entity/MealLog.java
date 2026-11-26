@@ -68,7 +68,7 @@ public class MealLog {
     @Column(name = "user_notes", length = 2000)
     private String userNotes;
 
-    @OneToMany(mappedBy = "mealLog", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
+    @OneToMany(mappedBy = "mealLog", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @JsonIgnoreProperties("mealLog")
     @Builder.Default
     private List<MealItem> items = new ArrayList<>();

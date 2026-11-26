@@ -5,11 +5,12 @@ import com.nutrilens.auth.dto.LoginRequestDTO;
 import com.nutrilens.auth.dto.RegisterRequestDTO;
 import com.nutrilens.auth.dto.UpdateProfileRequestDTO;
 import com.nutrilens.auth.service.AuthService;
-import com.nutrilens.common.dto.response.ApiResponse;
 import com.nutrilens.common.dto.response.UserSummaryDTO;
+import com.nutrilens.common.security.SecurityHeaderUtils;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -22,6 +23,9 @@ import org.springframework.web.bind.annotation.*;
 public class AuthController {
 
     private final AuthService authService;
+
+    @Value("${security.internal-token}")
+    private String internalServiceToken;
 
     @PostMapping("/login")
     public ResponseEntity<AuthResponseDTO> login(@Valid @RequestBody LoginRequestDTO request) {
@@ -42,17 +46,14 @@ public class AuthController {
     @GetMapping({"/profile", "/me"})
     public ResponseEntity<AuthResponseDTO> getProfile(
             @RequestParam(required = false) String username,
-            @RequestHeader(value = "X-User-Username", required = false) String gatewayUsername,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_USERNAME, required = false) String gatewayUsername,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_ROLE, required = false) String gatewayRole,
             Authentication authentication) {
-        String targetUser = (username != null && !username.isBlank())
-                ? username.trim()
-                : (gatewayUsername != null && !gatewayUsername.isBlank()
-                    ? gatewayUsername.trim()
-                    : (authentication != null ? authentication.getName() : null));
+        String authenticatedUser = (gatewayUsername != null && !gatewayUsername.isBlank())
+                ? gatewayUsername
+                : (authentication != null ? authentication.getName() : null);
 
-        if (targetUser == null || targetUser.isBlank()) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
+        String targetUser = SecurityHeaderUtils.resolveTargetUsername(username, authenticatedUser, gatewayRole);
 
         AuthResponseDTO profile = authService.getCurrentUser(targetUser);
         profile.setSuccess(true);
@@ -63,18 +64,15 @@ public class AuthController {
     @PutMapping("/profile")
     public ResponseEntity<AuthResponseDTO> updateProfile(
             @RequestParam(required = false) String username,
-            @RequestHeader(value = "X-User-Username", required = false) String gatewayUsername,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_USERNAME, required = false) String gatewayUsername,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_ROLE, required = false) String gatewayRole,
             Authentication authentication,
             @Valid @RequestBody UpdateProfileRequestDTO request) {
-        String targetUser = (username != null && !username.isBlank())
-                ? username.trim()
-                : (gatewayUsername != null && !gatewayUsername.isBlank()
-                    ? gatewayUsername.trim()
-                    : (authentication != null ? authentication.getName() : null));
+        String authenticatedUser = (gatewayUsername != null && !gatewayUsername.isBlank())
+                ? gatewayUsername
+                : (authentication != null ? authentication.getName() : null);
 
-        if (targetUser == null || targetUser.isBlank()) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
+        String targetUser = SecurityHeaderUtils.resolveTargetUsername(username, authenticatedUser, gatewayRole);
 
         AuthResponseDTO updated = authService.updateProfile(targetUser, request);
         updated.setSuccess(true);
@@ -83,17 +81,30 @@ public class AuthController {
     }
 
     // =========================================================================
-    // Internal Microservice Endpoints (Invoked via OpenFeign)
+    // Internal Microservice Endpoints (Invoked via OpenFeign / AI Service)
     // =========================================================================
     @GetMapping("/internal/users/{username}")
-    public ResponseEntity<UserSummaryDTO> getInternalUserSummary(@PathVariable String username) {
+    public ResponseEntity<UserSummaryDTO> getInternalUserSummary(
+            @PathVariable String username,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_INTERNAL_TOKEN, required = false) String internalToken) {
+        SecurityHeaderUtils.assertInternalToken(internalToken, internalServiceToken);
         UserSummaryDTO summary = authService.getUserSummary(username);
         return ResponseEntity.ok(summary);
     }
 
     @GetMapping("/internal/users/id/{id}")
-    public ResponseEntity<UserSummaryDTO> getInternalUserSummaryById(@PathVariable Long id) {
+    public ResponseEntity<UserSummaryDTO> getInternalUserSummaryById(
+            @PathVariable Long id,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_INTERNAL_TOKEN, required = false) String internalToken) {
+        SecurityHeaderUtils.assertInternalToken(internalToken, internalServiceToken);
         UserSummaryDTO summary = authService.getUserSummaryById(id);
         return ResponseEntity.ok(summary);
+    }
+
+    @GetMapping("/internal/users/count")
+    public ResponseEntity<Long> countActiveUsers(
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_INTERNAL_TOKEN, required = false) String internalToken) {
+        SecurityHeaderUtils.assertInternalToken(internalToken, internalServiceToken);
+        return ResponseEntity.ok(authService.countActiveUsers());
     }
 }

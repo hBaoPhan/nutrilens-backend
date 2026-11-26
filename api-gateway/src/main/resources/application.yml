@@ -4,26 +4,36 @@ server:
 spring:
   application:
     name: api-gateway
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
   cloud:
     gateway:
       discovery:
         locator:
-          enabled: true
+          enabled: false
           lowerCaseServiceId: true
       routes:
-        # 1. Auth Service Route
+        # 1. Auth Service Route (with Redis Token Bucket Rate Limiting)
         - id: auth-service
           uri: lb://AUTH-SERVICE
           predicates:
             - Path=/api/auth/**, /api/v1/auth/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 20
+                redis-rate-limiter.burstCapacity: 40
+                key-resolver: "#{@clientIdentityKeyResolver}"
 
-        # 2. Recommendation Service Route (Must be BEFORE nutrition-service to match /nutrition/recommendations/**)
+        # 2. Recommendation Service Route (Must be BEFORE nutrition-service)
         - id: recommendation-service
           uri: lb://RECOMMENDATION-SERVICE
           predicates:
             - Path=/api/recommendations/**, /api/v1/recommendations/**, /api/nutrition/recommendations/**, /api/v1/nutrition/recommendations/**
 
-        # 3. Meal Service Route (Must be BEFORE nutrition-service to match /nutrition/meal-logs/**)
+        # 3. Meal Service Route (Must be BEFORE nutrition-service)
         - id: meal-service
           uri: lb://MEAL-SERVICE
           predicates:
@@ -35,11 +45,46 @@ spring:
           predicates:
             - Path=/api/nutrition/**, /api/v1/nutrition/**, /api/admin/foods/**, /api/v1/admin/foods/**, /api/tips/**, /api/v1/tips/**
 
-        # 5. Python FastAPI AI Service Route
+        # 5. Python FastAPI AI Service Route (with Redis Rate Limiting)
         - id: ai-service
           uri: ${AI_SERVICE_URL:http://localhost:8000}
           predicates:
-            - Path=/api/ai/**, /predict/**, /api/chatbot/**, /api/v1/chatbot/**
+            - Path=/api/ai/**, /predict/**, /api/vision/**, /api/v1/vision/**, /api/chatbot/**, /api/v1/chatbot/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                key-resolver: "#{@clientIdentityKeyResolver}"
+
+        # 6. Aggregated OpenAPI Docs Routes
+        - id: auth-service-docs
+          uri: lb://AUTH-SERVICE
+          predicates:
+            - Path=/v3/api-docs/auth-service
+          filters:
+            - RewritePath=/v3/api-docs/auth-service, /v3/api-docs
+
+        - id: nutrition-service-docs
+          uri: lb://NUTRITION-SERVICE
+          predicates:
+            - Path=/v3/api-docs/nutrition-service
+          filters:
+            - RewritePath=/v3/api-docs/nutrition-service, /v3/api-docs
+
+        - id: meal-service-docs
+          uri: lb://MEAL-SERVICE
+          predicates:
+            - Path=/v3/api-docs/meal-service
+          filters:
+            - RewritePath=/v3/api-docs/meal-service, /v3/api-docs
+
+        - id: recommendation-service-docs
+          uri: lb://RECOMMENDATION-SERVICE
+          predicates:
+            - Path=/v3/api-docs/recommendation-service
+          filters:
+            - RewritePath=/v3/api-docs/recommendation-service, /v3/api-docs
 
 eureka:
   client:
@@ -49,4 +94,29 @@ eureka:
     prefer-ip-address: true
 
 jwt:
-  secret: ${JWT_SECRET:9a7f8e6d5c4b3a210fedcba9876543210123456789abcdef0123456789abcdef}
+  secret: ${JWT_SECRET}
+
+cors:
+  allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    urls:
+      - name: Auth Service
+        url: /v3/api-docs/auth-service
+      - name: Nutrition Service
+        url: /v3/api-docs/nutrition-service
+      - name: Meal Service
+        url: /v3/api-docs/meal-service
+      - name: Recommendation Service
+        url: /v3/api-docs/recommendation-service
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when-authorized

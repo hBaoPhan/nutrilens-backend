@@ -6,7 +6,13 @@ import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.stereotype.Component;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
+
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
 
 @FeignClient(name = "nutrition-service", fallback = NutritionServiceClient.NutritionServiceClientFallback.class)
 public interface NutritionServiceClient {
@@ -14,8 +20,14 @@ public interface NutritionServiceClient {
     @GetMapping("/api/nutrition/internal/foods/{foodCode}")
     FoodItemDTO getFoodByCode(@PathVariable("foodCode") String foodCode);
 
+    @PostMapping("/api/nutrition/internal/foods/batch")
+    List<FoodItemDTO> getFoodsByCodes(@RequestBody List<String> foodCodes);
+
     @GetMapping("/api/nutrition/internal/foods/id/{id}")
     FoodItemDTO getFoodById(@PathVariable("id") Long id);
+
+    @GetMapping("/api/nutrition/internal/stats/counts")
+    Map<String, Long> getNutritionCounts();
 
     @GetMapping("/api/nutrition/internal/resolve")
     NutritionResolutionDTO resolveFood(
@@ -32,8 +44,18 @@ public interface NutritionServiceClient {
         }
 
         @Override
+        public List<FoodItemDTO> getFoodsByCodes(List<String> foodCodes) {
+            return Collections.emptyList();
+        }
+
+        @Override
         public FoodItemDTO getFoodById(Long id) {
             return null;
+        }
+
+        @Override
+        public Map<String, Long> getNutritionCounts() {
+            return Collections.emptyMap();
         }
 
         @Override

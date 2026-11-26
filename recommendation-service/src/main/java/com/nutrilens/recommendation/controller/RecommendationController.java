@@ -1,5 +1,6 @@
 package com.nutrilens.recommendation.controller;
 
+import com.nutrilens.common.security.SecurityHeaderUtils;
 import com.nutrilens.recommendation.dto.MealRecommendationResponseDTO;
 import com.nutrilens.recommendation.service.MealRecommendationService;
 import lombok.RequiredArgsConstructor;
@@ -22,12 +23,10 @@ public class RecommendationController {
     })
     public ResponseEntity<MealRecommendationResponseDTO> getNextMealRecommendation(
             @RequestParam(required = false) String username,
-            @RequestHeader(value = "X-User-Username", required = false) String authUser) {
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_USERNAME, required = false) String authUser,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_ROLE, required = false) String authRole) {
 
-        String targetUser = (username != null && !username.isBlank()) ? username : authUser;
-        if (targetUser == null || targetUser.isBlank()) {
-            targetUser = "baophan";
-        }
+        String targetUser = SecurityHeaderUtils.resolveTargetUsername(username, authUser, authRole);
 
         log.info("[RECOMMENDATION CONTROLLER] Request for next meal recommendation: user={}", targetUser);
         MealRecommendationResponseDTO recommendation = mealRecommendationService.getNextMealRecommendation(targetUser);

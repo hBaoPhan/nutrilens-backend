@@ -8,6 +8,8 @@ import com.nutrilens.nutrition.repository.NutritionTipRepository;
 import com.nutrilens.nutrition.service.NutritionTipService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,6 +27,7 @@ public class NutritionTipServiceImpl implements NutritionTipService {
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(value = "activeTips", key = "#targetGoal == null ? 'ALL' : #targetGoal.trim().toUpperCase()")
     public List<NutritionTipResponseDTO> getAllActiveTips(String targetGoal) {
         List<NutritionTip> tips = (targetGoal != null && !targetGoal.isBlank() && !targetGoal.equalsIgnoreCase("ALL"))
                 ? nutritionTipRepository.findAllByTargetGoalIgnoreCaseAndIsActiveTrue(targetGoal.trim())
@@ -46,6 +49,7 @@ public class NutritionTipServiceImpl implements NutritionTipService {
 
     @Override
     @Transactional
+    @CacheEvict(value = "activeTips", allEntries = true)
     public NutritionTipResponseDTO createTip(CreateNutritionTipRequestDTO request) {
         NutritionTip tip = NutritionTip.builder()
                 .title(request.getTitle().trim())
@@ -71,6 +75,7 @@ public class NutritionTipServiceImpl implements NutritionTipService {
 
     @Override
     @Transactional
+    @CacheEvict(value = "activeTips", allEntries = true)
     public void deleteTip(Long id) {
         NutritionTip tip = nutritionTipRepository.findById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Nutrition tip not found: " + id));

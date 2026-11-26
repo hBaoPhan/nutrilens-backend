@@ -15,6 +15,9 @@ public interface AuthServiceClient {
     @GetMapping("/api/auth/internal/users/id/{id}")
     UserSummaryDTO getUserSummaryById(@PathVariable("id") Long id);
 
+    @GetMapping("/api/auth/internal/users/count")
+    Long countActiveUsers();
+
     @Component
     class AuthServiceClientFallback implements AuthServiceClient {
         @Override
@@ -25,6 +28,11 @@ public interface AuthServiceClient {
         @Override
         public UserSummaryDTO getUserSummaryById(Long id) {
             return null;
+        }
+
+        @Override
+        public Long countActiveUsers() {
+            return -1L;
         }
     }
 }

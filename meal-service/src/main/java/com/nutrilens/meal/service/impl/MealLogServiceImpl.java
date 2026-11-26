@@ -3,8 +3,10 @@ package com.nutrilens.meal.service.impl;
 import com.nutrilens.common.dto.response.FoodItemDTO;
 import com.nutrilens.common.dto.response.UserSummaryDTO;
 import com.nutrilens.common.exception.EntityNotFoundException;
+import com.nutrilens.common.exception.UnauthorizedException;
 import com.nutrilens.meal.client.AuthServiceClient;
 import com.nutrilens.meal.client.NutritionServiceClient;
+import com.nutrilens.meal.dto.AdminSystemStatsResponseDTO;
 import com.nutrilens.meal.dto.CreateMealItemRequestDTO;
 import com.nutrilens.meal.dto.CreateMealLogRequestDTO;
 import com.nutrilens.meal.dto.MealItemResponseDTO;
@@ -16,16 +18,23 @@ import com.nutrilens.meal.repository.MealLogRepository;
 import com.nutrilens.meal.service.MealLogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 @Service
@@ -53,35 +62,49 @@ public class MealLogServiceImpl implements MealLogService {
         } else {
             logs = mealLogRepository.findAllByOrderByLoggedAtDesc();
         }
-
         return logs.stream().map(this::mapToDTO).collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<MealLogResponseDTO> getRecentMealLogs(Long userId, String username, Pageable pageable) {
+        Page<MealLog> logs;
+        if (userId != null && userId > 0) {
+            logs = mealLogRepository.findByUserIdOrderByLoggedAtDesc(userId, pageable);
+        } else if (username != null && !username.trim().isEmpty()) {
+            logs = mealLogRepository.findByUsernameOrderByLoggedAtDesc(username.trim(), pageable);
+        } else {
+            logs = mealLogRepository.findAllByOrderByLoggedAtDesc(pageable);
+        }
+        return logs.map(this::mapToDTO);
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<MealLogResponseDTO> getFilteredMealLogs(String username, String date, String mealType) {
-        LocalDateTime startDate = null;
-        LocalDateTime endDate = null;
-        if (date != null && !date.trim().isEmpty()) {
-            try {
-                java.time.LocalDate localDate = java.time.LocalDate.parse(date.trim());
-                startDate = localDate.atStartOfDay();
-                endDate = localDate.plusDays(1).atStartOfDay();
-            } catch (Exception e) {
-                log.warn("Invalid date format: {}, expected YYYY-MM-DD", date);
-            }
-        }
+        DateRange range = parseDateRange(date);
         String cleanUsername = (username != null && !username.trim().isEmpty()) ? username.trim() : null;
         String cleanMealType = (mealType != null && !mealType.trim().isEmpty() && !mealType.equalsIgnoreCase("ALL")) ? mealType.trim() : null;
 
-        List<MealLog> logs = mealLogRepository.findFiltered(cleanUsername, startDate, endDate, cleanMealType);
+        List<MealLog> logs = mealLogRepository.findFiltered(cleanUsername, range.start, range.end, cleanMealType);
         return logs.stream().map(this::mapToDTO).collect(Collectors.toList());
     }
 
     @Override
     @Transactional(readOnly = true)
+    public Page<MealLogResponseDTO> getFilteredMealLogs(String username, String date, String mealType, Pageable pageable) {
+        DateRange range = parseDateRange(date);
+        String cleanUsername = (username != null && !username.trim().isEmpty()) ? username.trim() : null;
+        String cleanMealType = (mealType != null && !mealType.trim().isEmpty() && !mealType.equalsIgnoreCase("ALL")) ? mealType.trim() : null;
+
+        Page<MealLog> logs = mealLogRepository.findFiltered(cleanUsername, range.start, range.end, cleanMealType, pageable);
+        return logs.map(this::mapToDTO);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public MealLogResponseDTO getMealLogById(Long id) {
-        MealLog mealLog = mealLogRepository.findById(id)
+        MealLog mealLog = mealLogRepository.findWithItemsById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Meal log not found with ID: " + id));
         return mapToDTO(mealLog);
     }
@@ -94,22 +117,32 @@ public class MealLogServiceImpl implements MealLogService {
         // 1. Resolve user profile via AuthServiceClient
         String targetUsername = request.getUsername();
         Long targetUserId = request.getUserId();
-        UserSummaryDTO userSummary = null;
 
         try {
             if (targetUsername != null && !targetUsername.isBlank()) {
-                userSummary = authServiceClient.getUserSummary(targetUsername);
-                targetUserId = userSummary.getId();
+                UserSummaryDTO userSummary = authServiceClient.getUserSummary(targetUsername);
+                if (userSummary != null && userSummary.getId() != null) {
+                    targetUserId = userSummary.getId();
+                }
             } else if (targetUserId != null) {
-                userSummary = authServiceClient.getUserSummaryById(targetUserId);
-                targetUsername = userSummary.getUsername();
+                UserSummaryDTO userSummary = authServiceClient.getUserSummaryById(targetUserId);
+                if (userSummary != null && userSummary.getUsername() != null) {
+                    targetUsername = userSummary.getUsername();
+                }
             }
         } catch (Exception e) {
-            log.warn("[MEAL SERVICE] Failed to fetch user from Auth Service. Using fallback.", e);
+            log.warn("[MEAL SERVICE] Failed to fetch user summary from Auth Service: {}", e.getMessage());
         }
 
-        if (targetUserId == null) targetUserId = 1L;
-        if (targetUsername == null || targetUsername.isBlank()) targetUsername = "admin";
+        if (targetUsername == null || targetUsername.isBlank()) {
+            throw new UnauthorizedException("Unauthorized: Authenticated username is required to log a meal");
+        }
+        if (targetUserId == null) {
+            targetUserId = 0L;
+        }
+
+        // 2. Batch-fetch canonical food catalog entries (eliminates N+1 Feign calls)
+        Map<String, FoodItemDTO> foodCatalogByCode = fetchFoodCatalogBatch(request.getItems());
 
         LocalDateTime logTime = request.getLoggedAt() != null
                 ? request.getLoggedAt()
@@ -133,57 +166,216 @@ public class MealLogServiceImpl implements MealLogService {
 
         MealLog savedLog = mealLogRepository.save(logEntity);
 
-        if (request.getItems() != null) {
+        if (request.getItems() != null && !request.getItems().isEmpty()) {
+            List<MealItem> itemsToSave = new ArrayList<>();
+            BigDecimal computedTotalVol = BigDecimal.ZERO;
+            BigDecimal computedTotalWeight = BigDecimal.ZERO;
+            BigDecimal computedTotalKcal = BigDecimal.ZERO;
+            BigDecimal computedTotalProtein = BigDecimal.ZERO;
+            BigDecimal computedTotalCarb = BigDecimal.ZERO;
+            BigDecimal computedTotalFat = BigDecimal.ZERO;
+            boolean recalculatedAny = false;
+
             for (CreateMealItemRequestDTO itemDto : request.getItems()) {
-                Long foodDensityId = 1L;
+                String code = itemDto.getFoodCode() != null ? itemDto.getFoodCode().trim().toUpperCase() : "UNKNOWN";
+                FoodItemDTO canonicalFood = foodCatalogByCode.get(code);
+
+                Long foodDensityId = (canonicalFood != null && canonicalFood.getId() != null) ? canonicalFood.getId() : 1L;
                 String foodName = itemDto.getFoodName();
-
-                try {
-                    FoodItemDTO foodItem = nutritionServiceClient.getFoodByCode(itemDto.getFoodCode());
-                    if (foodItem != null) {
-                        foodDensityId = foodItem.getId() != null ? foodItem.getId() : 1L;
-                        if (foodName == null || foodName.isBlank()) {
-                            foodName = foodItem.getDisplayName();
-                        }
-                    }
-                } catch (Exception e) {
-                    log.warn("[MEAL SERVICE] Failed to fetch food item for code: {}", itemDto.getFoodCode());
+                if ((foodName == null || foodName.isBlank()) && canonicalFood != null) {
+                    foodName = canonicalFood.getDisplayName();
                 }
-
                 if (foodName == null || foodName.isBlank()) {
-                    foodName = itemDto.getFoodCode();
+                    foodName = code;
                 }
 
-                MealItem item = MealItem.builder()
+                BigDecimal rawVol = itemDto.getRawVolumeCm3() != null ? itemDto.getRawVolumeCm3() : BigDecimal.ZERO;
+                BigDecimal portionRatio = itemDto.getPortionRatio() != null ? itemDto.getPortionRatio() : BigDecimal.ONE;
+                BigDecimal effVol = itemDto.getEffectiveVolumeCm3() != null
+                        ? itemDto.getEffectiveVolumeCm3()
+                        : rawVol.multiply(portionRatio).setScale(2, RoundingMode.HALF_UP);
+
+                BigDecimal estWeight = itemDto.getEstimatedWeightG() != null ? itemDto.getEstimatedWeightG() : BigDecimal.ZERO;
+                BigDecimal kcal = itemDto.getCalculatedKcal() != null ? itemDto.getCalculatedKcal() : BigDecimal.ZERO;
+                BigDecimal protein = itemDto.getProteinG() != null ? itemDto.getProteinG() : BigDecimal.ZERO;
+                BigDecimal carb = itemDto.getCarbG() != null ? itemDto.getCarbG() : BigDecimal.ZERO;
+                BigDecimal fat = itemDto.getFatG() != null ? itemDto.getFatG() : BigDecimal.ZERO;
+
+                // Server-side nutritional integrity calculation when canonical food & volume are available
+                if (canonicalFood != null && effVol.compareTo(BigDecimal.ZERO) > 0 && canonicalFood.getDensityGPerCm3() != null) {
+                    BigDecimal density = BigDecimal.valueOf(canonicalFood.getDensityGPerCm3());
+                    estWeight = effVol.multiply(density).setScale(2, RoundingMode.HALF_UP);
+                    BigDecimal factor = estWeight.divide(BigDecimal.valueOf(100), 4, RoundingMode.HALF_UP);
+                    if (canonicalFood.getKcalPer100g() != null) {
+                        kcal = BigDecimal.valueOf(canonicalFood.getKcalPer100g()).multiply(factor).setScale(2, RoundingMode.HALF_UP);
+                    }
+                    if (canonicalFood.getProteinPer100g() != null) {
+                        protein = BigDecimal.valueOf(canonicalFood.getProteinPer100g()).multiply(factor).setScale(2, RoundingMode.HALF_UP);
+                    }
+                    if (canonicalFood.getCarbPer100g() != null) {
+                        carb = BigDecimal.valueOf(canonicalFood.getCarbPer100g()).multiply(factor).setScale(2, RoundingMode.HALF_UP);
+                    }
+                    if (canonicalFood.getFatPer100g() != null) {
+                        fat = BigDecimal.valueOf(canonicalFood.getFatPer100g()).multiply(factor).setScale(2, RoundingMode.HALF_UP);
+                    }
+                    recalculatedAny = true;
+                }
+
+                computedTotalVol = computedTotalVol.add(effVol);
+                computedTotalWeight = computedTotalWeight.add(estWeight);
+                computedTotalKcal = computedTotalKcal.add(kcal);
+                computedTotalProtein = computedTotalProtein.add(protein);
+                computedTotalCarb = computedTotalCarb.add(carb);
+                computedTotalFat = computedTotalFat.add(fat);
+
+                itemsToSave.add(MealItem.builder()
                         .mealLog(savedLog)
                         .foodDensityId(foodDensityId)
-                        .foodCode(itemDto.getFoodCode() != null ? itemDto.getFoodCode() : "UNKNOWN")
+                        .foodCode(code)
                         .foodName(foodName)
-                        .rawVolumeCm3(itemDto.getRawVolumeCm3() != null ? itemDto.getRawVolumeCm3() : BigDecimal.ZERO)
-                        .portionRatio(itemDto.getPortionRatio() != null ? itemDto.getPortionRatio() : BigDecimal.ONE)
-                        .effectiveVolumeCm3(itemDto.getEffectiveVolumeCm3() != null ? itemDto.getEffectiveVolumeCm3() : BigDecimal.ZERO)
-                        .estimatedWeightG(itemDto.getEstimatedWeightG() != null ? itemDto.getEstimatedWeightG() : BigDecimal.ZERO)
-                        .calculatedKcal(itemDto.getCalculatedKcal() != null ? itemDto.getCalculatedKcal() : BigDecimal.ZERO)
-                        .proteinG(itemDto.getProteinG() != null ? itemDto.getProteinG() : BigDecimal.ZERO)
-                        .carbG(itemDto.getCarbG() != null ? itemDto.getCarbG() : BigDecimal.ZERO)
-                        .fatG(itemDto.getFatG() != null ? itemDto.getFatG() : BigDecimal.ZERO)
+                        .rawVolumeCm3(rawVol)
+                        .portionRatio(portionRatio)
+                        .effectiveVolumeCm3(effVol)
+                        .estimatedWeightG(estWeight)
+                        .calculatedKcal(kcal)
+                        .proteinG(protein)
+                        .carbG(carb)
+                        .fatG(fat)
                         .confidenceScore(itemDto.getConfidenceScore() != null ? itemDto.getConfidenceScore() : new BigDecimal("0.950"))
-                        .build();
+                        .build());
+            }
 
-                MealItem savedItem = mealItemRepository.save(item);
-                savedLog.getItems().add(savedItem);
+            List<MealItem> savedItems = mealItemRepository.saveAll(itemsToSave);
+            savedLog.setItems(savedItems);
+
+            if (recalculatedAny) {
+                savedLog.setTotalVolumeCm3(computedTotalVol);
+                savedLog.setTotalWeightG(computedTotalWeight);
+                savedLog.setTotalKcal(computedTotalKcal);
+                savedLog.setTotalProteinG(computedTotalProtein);
+                savedLog.setTotalCarbG(computedTotalCarb);
+                savedLog.setTotalFatG(computedTotalFat);
+                savedLog = mealLogRepository.save(savedLog);
             }
         }
 
         return mapToDTO(savedLog);
     }
 
-    private MealLogResponseDTO mapToDTO(MealLog log) {
-        BigDecimal userWeight = BigDecimal.valueOf(65.0);
-        int runMins = computeBurnMinutes(log.getTotalKcal(), RUNNING_MET, userWeight);
-        int walkMins = computeBurnMinutes(log.getTotalKcal(), WALKING_MET, userWeight);
+    @Override
+    @Transactional(readOnly = true)
+    public BigDecimal getTodayCalories(String username) {
+        if (username == null || username.isBlank()) return BigDecimal.ZERO;
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+        LocalDateTime start = today.atStartOfDay();
+        LocalDateTime end = today.plusDays(1).atStartOfDay();
+        List<MealLog> logs = mealLogRepository.findByUsernameAndLoggedAtBetween(username.trim(), start, end);
+        return logs.stream()
+                .map(MealLog::getTotalKcal)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
 
-        List<MealItemResponseDTO> itemDTOs = log.getItems().stream().map(item ->
+    @Override
+    @Transactional(readOnly = true)
+    public AdminSystemStatsResponseDTO getAdminSystemStats() {
+        long totalLogs = mealLogRepository.count();
+        BigDecimal avgRaw = mealLogRepository.findAverageTotalKcal();
+        BigDecimal avgKcal = avgRaw != null
+                ? avgRaw.setScale(1, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO;
+
+        long totalUsers = 0L;
+        boolean authUp = false;
+        try {
+            Long userCount = authServiceClient.countActiveUsers();
+            if (userCount != null && userCount >= 0) {
+                totalUsers = userCount;
+                authUp = true;
+            }
+        } catch (Exception ex) {
+            log.warn("[MEAL SERVICE] Could not retrieve active user count: {}", ex.getMessage());
+        }
+
+        long totalFoods = 0L;
+        long totalTips = 0L;
+        boolean nutritionUp = false;
+        try {
+            Map<String, Long> counts = nutritionServiceClient.getNutritionCounts();
+            if (counts != null && !counts.isEmpty()) {
+                totalFoods = counts.getOrDefault("totalFoods", 0L);
+                totalTips = counts.getOrDefault("totalTips", 0L);
+                nutritionUp = true;
+            }
+        } catch (Exception ex) {
+            log.warn("[MEAL SERVICE] Could not retrieve nutrition counts: {}", ex.getMessage());
+        }
+
+        return AdminSystemStatsResponseDTO.builder()
+                .totalFoods(totalFoods)
+                .totalMealLogs(totalLogs)
+                .totalUsers(totalUsers)
+                .totalTips(totalTips)
+                .averageKcalPerMeal(avgKcal)
+                .springBootStatus((authUp && nutritionUp) ? "UP" : "DEGRADED")
+                .aiServiceStatus("UP")
+                .databaseStatus("UP")
+                .build();
+    }
+
+    private Map<String, FoodItemDTO> fetchFoodCatalogBatch(List<CreateMealItemRequestDTO> items) {
+        if (items == null || items.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<String> codes = items.stream()
+                .map(CreateMealItemRequestDTO::getFoodCode)
+                .filter(c -> c != null && !c.isBlank())
+                .map(c -> c.trim().toUpperCase())
+                .distinct()
+                .collect(Collectors.toList());
+        if (codes.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        try {
+            List<FoodItemDTO> resolved = nutritionServiceClient.getFoodsByCodes(codes);
+            if (resolved == null || resolved.isEmpty()) {
+                return Collections.emptyMap();
+            }
+            Map<String, FoodItemDTO> map = new HashMap<>();
+            for (FoodItemDTO dto : resolved) {
+                if (dto.getFoodCode() != null) {
+                    map.put(dto.getFoodCode().trim().toUpperCase(), dto);
+                }
+            }
+            return map;
+        } catch (Exception ex) {
+            log.warn("[MEAL SERVICE] Batch food lookup failed: {}", ex.getMessage());
+            return Collections.emptyMap();
+        }
+    }
+
+    private DateRange parseDateRange(String date) {
+        if (date == null || date.trim().isEmpty()) {
+            return new DateRange(null, null);
+        }
+        try {
+            LocalDate localDate = LocalDate.parse(date.trim());
+            return new DateRange(localDate.atStartOfDay(), localDate.plusDays(1).atStartOfDay());
+        } catch (Exception e) {
+            log.warn("Invalid date format: {}, expected YYYY-MM-DD", date);
+            return new DateRange(null, null);
+        }
+    }
+
+    private record DateRange(LocalDateTime start, LocalDateTime end) {}
+
+    private MealLogResponseDTO mapToDTO(MealLog logEntity) {
+        BigDecimal userWeight = BigDecimal.valueOf(65.0);
+        int runMins = computeBurnMinutes(logEntity.getTotalKcal(), RUNNING_MET, userWeight);
+        int walkMins = computeBurnMinutes(logEntity.getTotalKcal(), WALKING_MET, userWeight);
+
+        List<MealItem> rawItems = logEntity.getItems() != null ? logEntity.getItems() : Collections.emptyList();
+        List<MealItemResponseDTO> itemDTOs = rawItems.stream().map(item ->
                 MealItemResponseDTO.builder()
                         .id(item.getId())
                         .foodDensityId(item.getFoodDensityId())
@@ -202,31 +394,31 @@ public class MealLogServiceImpl implements MealLogService {
                         .build()
         ).collect(Collectors.toList());
 
-        String displayTime = log.getLoggedAt() != null ? log.getLoggedAt().format(DATE_FORMATTER) : "";
-        String derivedFoodName = (log.getItems() != null && !log.getItems().isEmpty())
-                ? log.getItems().stream()
+        String displayTime = logEntity.getLoggedAt() != null ? logEntity.getLoggedAt().format(DATE_FORMATTER) : "";
+        String derivedFoodName = !rawItems.isEmpty()
+                ? rawItems.stream()
                         .map(MealItem::getFoodName)
                         .filter(name -> name != null && !name.isBlank())
                         .collect(Collectors.joining(", "))
                 : "Bữa ăn dinh dưỡng";
 
         return MealLogResponseDTO.builder()
-                .id(log.getId())
-                .userId(log.getUserId())
-                .username(log.getUsername())
-                .userFullName(log.getUsername())
-                .mealType(log.getMealType())
+                .id(logEntity.getId())
+                .userId(logEntity.getUserId())
+                .username(logEntity.getUsername())
+                .userFullName(logEntity.getUsername())
+                .mealType(logEntity.getMealType())
                 .foodName(derivedFoodName)
-                .loggedAt(log.getLoggedAt())
+                .loggedAt(logEntity.getLoggedAt())
                 .loggedAtDisplay(displayTime)
-                .totalVolumeCm3(log.getTotalVolumeCm3())
-                .totalWeightG(log.getTotalWeightG())
-                .totalKcal(log.getTotalKcal())
-                .totalProteinG(log.getTotalProteinG())
-                .totalCarbG(log.getTotalCarbG())
-                .totalFatG(log.getTotalFatG())
-                .arSnapshotUrl(log.getArSnapshotUrl())
-                .userNotes(log.getUserNotes())
+                .totalVolumeCm3(logEntity.getTotalVolumeCm3())
+                .totalWeightG(logEntity.getTotalWeightG())
+                .totalKcal(logEntity.getTotalKcal())
+                .totalProteinG(logEntity.getTotalProteinG())
+                .totalCarbG(logEntity.getTotalCarbG())
+                .totalFatG(logEntity.getTotalFatG())
+                .arSnapshotUrl(logEntity.getArSnapshotUrl())
+                .userNotes(logEntity.getUserNotes())
                 .runningMinutesNeeded(runMins)
                 .walkingMinutesNeeded(walkMins)
                 .items(itemDTOs)
@@ -235,22 +427,10 @@ public class MealLogServiceImpl implements MealLogService {
 
     private int computeBurnMinutes(BigDecimal calories, BigDecimal met, BigDecimal userWeight) {
         if (calories == null || calories.compareTo(BigDecimal.ZERO) <= 0) return 0;
-        BigDecimal calPerMin = met.multiply(BigDecimal.valueOf(3.5)).multiply(userWeight).divide(BigDecimal.valueOf(200), 4, RoundingMode.HALF_UP);
+        BigDecimal calPerMin = met.multiply(BigDecimal.valueOf(3.5))
+                .multiply(userWeight)
+                .divide(BigDecimal.valueOf(200), 4, RoundingMode.HALF_UP);
         if (calPerMin.compareTo(BigDecimal.ZERO) <= 0) return 0;
         return calories.divide(calPerMin, 0, RoundingMode.HALF_UP).intValue();
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public BigDecimal getTodayCalories(String username) {
-        if (username == null || username.isBlank()) return BigDecimal.ZERO;
-        java.time.LocalDate today = java.time.LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
-        LocalDateTime start = today.atStartOfDay();
-        LocalDateTime end = today.plusDays(1).atStartOfDay();
-        List<MealLog> logs = mealLogRepository.findByUsernameAndLoggedAtBetween(username.trim(), start, end);
-        return logs.stream()
-                .map(MealLog::getTotalKcal)
-                .filter(java.util.Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 }

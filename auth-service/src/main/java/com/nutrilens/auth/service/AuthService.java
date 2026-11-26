@@ -13,4 +13,5 @@ public interface AuthService {
     AuthResponseDTO updateProfile(String username, UpdateProfileRequestDTO request);
     UserSummaryDTO getUserSummary(String username);
     UserSummaryDTO getUserSummaryById(Long id);
+    long countActiveUsers();
 }

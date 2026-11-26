@@ -2,6 +2,7 @@ package com.nutrilens.recommendation.service.impl;
 
 import com.nutrilens.common.dto.response.FoodItemDTO;
 import com.nutrilens.common.dto.response.UserSummaryDTO;
+import com.nutrilens.common.exception.UnauthorizedException;
 import com.nutrilens.recommendation.client.AuthServiceClient;
 import com.nutrilens.recommendation.client.MealServiceClient;
 import com.nutrilens.recommendation.client.NutritionServiceClient;
@@ -29,7 +30,10 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
 
     @Override
     public MealRecommendationResponseDTO getNextMealRecommendation(String username) {
-        String cleanUser = (username != null && !username.isBlank()) ? username.trim() : "baophan";
+        if (username == null || username.isBlank()) {
+            throw new UnauthorizedException("Unauthorized: Authenticated username is required");
+        }
+        String cleanUser = username.trim();
         log.info("[RECOMMENDATION SERVICE] Generating next meal recommendation for: {}", cleanUser);
 
         // 1. Fetch user profile

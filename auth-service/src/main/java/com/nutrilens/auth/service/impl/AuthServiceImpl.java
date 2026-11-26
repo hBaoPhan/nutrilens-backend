@@ -135,6 +135,12 @@ public class AuthServiceImpl implements AuthService {
         return mapToSummary(user);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public long countActiveUsers() {
+        return userRepository.countByIsActiveTrue();
+    }
+
     private AuthResponseDTO mapToAuthResponse(User user, String token) {
         return AuthResponseDTO.builder()
                 .token(token)
