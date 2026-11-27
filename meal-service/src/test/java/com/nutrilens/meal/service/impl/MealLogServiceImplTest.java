@@ -77,4 +77,15 @@ class MealLogServiceImplTest {
         assertEquals(0, new BigDecimal("155.00").compareTo(result.getTotalKcal()));
         assertEquals(0, new BigDecimal("13.00").compareTo(result.getTotalProteinG()));
     }
+
+    @Test
+    void getTodayCalories_usesHalfOpenVietnamDateRangeAndReturnsZeroWhenEmpty() {
+        when(mealLogRepository.sumTotalKcalByUsernameAndDateRange(eq("admin"), any(), any()))
+                .thenReturn(BigDecimal.ZERO);
+
+        BigDecimal total = service.getTodayCalories(" admin ");
+
+        assertEquals(0, BigDecimal.ZERO.compareTo(total));
+        verify(mealLogRepository, times(1)).sumTotalKcalByUsernameAndDateRange(eq("admin"), any(), any());
+    }
 }

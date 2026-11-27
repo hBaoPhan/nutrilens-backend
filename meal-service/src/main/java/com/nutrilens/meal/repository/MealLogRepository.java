@@ -41,6 +41,14 @@ public interface MealLogRepository extends JpaRepository<MealLog, Long> {
     List<MealLog> findByUserIdAndLoggedAtBetween(Long userId, LocalDateTime startDate, LocalDateTime endDate);
     List<MealLog> findByUsernameAndLoggedAtBetween(String username, LocalDateTime startDate, LocalDateTime endDate);
 
+    @Query("SELECT COALESCE(SUM(m.totalKcal), 0) FROM MealLog m WHERE " +
+           "LOWER(m.username) = LOWER(:username) AND " +
+           "m.loggedAt >= :startDate AND m.loggedAt < :endDate")
+    BigDecimal sumTotalKcalByUsernameAndDateRange(
+            @Param("username") String username,
+            @Param("startDate") LocalDateTime startDate,
+            @Param("endDate") LocalDateTime endDate);
+
     @EntityGraph(attributePaths = "items")
     @Query("SELECT m FROM MealLog m WHERE " +
            "(:username IS NULL OR LOWER(m.username) = LOWER(:username)) AND " +

@@ -269,11 +269,8 @@ public class MealLogServiceImpl implements MealLogService {
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
         LocalDateTime start = today.atStartOfDay();
         LocalDateTime end = today.plusDays(1).atStartOfDay();
-        List<MealLog> logs = mealLogRepository.findByUsernameAndLoggedAtBetween(username.trim(), start, end);
-        return logs.stream()
-                .map(MealLog::getTotalKcal)
-                .filter(Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal total = mealLogRepository.sumTotalKcalByUsernameAndDateRange(username.trim(), start, end);
+        return total != null ? total : BigDecimal.ZERO;
     }
 
     @Override
