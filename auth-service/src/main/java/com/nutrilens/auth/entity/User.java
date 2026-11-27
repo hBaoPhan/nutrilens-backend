@@ -57,6 +57,14 @@ public class User {
     @Column(name = "fitness_goal", length = 30)
     private String fitnessGoal = "MAINTAIN";
 
+    @Column(name = "health_conditions", nullable = false, length = 255)
+    @Builder.Default
+    private String healthConditions = "";
+
+    @Column(name = "allergies", nullable = false, length = 255)
+    @Builder.Default
+    private String allergies = "";
+
     @Column(nullable = false, length = 20)
     private String role = "ROLE_USER";
 

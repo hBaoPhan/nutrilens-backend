@@ -41,4 +41,12 @@ public class UpdateProfileRequestDTO {
 
     @Size(max = 30)
     private String fitnessGoal;
+
+    @Size(max = 255, message = "Danh sách bệnh lý tối đa 255 ký tự")
+    @Pattern(regexp = "^[A-Za-z0-9_,\\s]*$", message = "Mã bệnh lý chỉ chứa chữ cái, số và dấu phẩy")
+    private String healthConditions;
+
+    @Size(max = 255, message = "Danh sách dị ứng tối đa 255 ký tự")
+    @Pattern(regexp = "^[A-Za-z0-9_,\\s]*$", message = "Mã dị ứng chỉ chứa chữ cái, số và dấu phẩy")
+    private String allergies;
 }

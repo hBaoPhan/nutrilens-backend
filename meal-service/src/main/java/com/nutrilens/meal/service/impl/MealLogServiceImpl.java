@@ -4,6 +4,7 @@ import com.nutrilens.common.dto.response.FoodItemDTO;
 import com.nutrilens.common.dto.response.UserSummaryDTO;
 import com.nutrilens.common.exception.EntityNotFoundException;
 import com.nutrilens.common.exception.UnauthorizedException;
+import com.nutrilens.common.security.SecurityHeaderUtils;
 import com.nutrilens.meal.client.AuthServiceClient;
 import com.nutrilens.meal.client.NutritionServiceClient;
 import com.nutrilens.meal.dto.AdminSystemStatsResponseDTO;
@@ -11,6 +12,7 @@ import com.nutrilens.meal.dto.CreateMealItemRequestDTO;
 import com.nutrilens.meal.dto.CreateMealLogRequestDTO;
 import com.nutrilens.meal.dto.MealItemResponseDTO;
 import com.nutrilens.meal.dto.MealLogResponseDTO;
+import com.nutrilens.meal.dto.UpdateMealLogRequestDTO;
 import com.nutrilens.meal.entity.MealItem;
 import com.nutrilens.meal.entity.MealLog;
 import com.nutrilens.meal.repository.MealItemRepository;
@@ -107,6 +109,83 @@ public class MealLogServiceImpl implements MealLogService {
         MealLog mealLog = mealLogRepository.findWithItemsById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Meal log not found with ID: " + id));
         return mapToDTO(mealLog);
+    }
+
+    @Override
+    @Transactional
+    public MealLogResponseDTO updateMealLog(Long id, UpdateMealLogRequestDTO request, String authenticatedUsername, String authenticatedRole) {
+        MealLog mealLog = mealLogRepository.findWithItemsById(id)
+                .orElseThrow(() -> new EntityNotFoundException("Meal log not found with ID: " + id));
+
+        SecurityHeaderUtils.assertOwnerOrAdmin(mealLog.getUsername(), authenticatedUsername, authenticatedRole);
+
+        if (request.getMealType() != null && !request.getMealType().isBlank()) {
+            mealLog.setMealType(request.getMealType().trim().toUpperCase());
+        }
+        if (request.getUserNotes() != null) {
+            mealLog.setUserNotes(request.getUserNotes().trim());
+        }
+        if (request.getPortionScale() != null && request.getPortionScale().compareTo(BigDecimal.ONE) != 0) {
+            BigDecimal scale = request.getPortionScale();
+            if (mealLog.getItems() != null && !mealLog.getItems().isEmpty()) {
+                BigDecimal sumVol = BigDecimal.ZERO;
+                BigDecimal sumWeight = BigDecimal.ZERO;
+                BigDecimal sumKcal = BigDecimal.ZERO;
+                BigDecimal sumP = BigDecimal.ZERO;
+                BigDecimal sumC = BigDecimal.ZERO;
+                BigDecimal sumF = BigDecimal.ZERO;
+
+                for (MealItem item : mealLog.getItems()) {
+                    BigDecimal newRatio = item.getPortionRatio().multiply(scale).setScale(3, RoundingMode.HALF_UP);
+                    if (newRatio.compareTo(new BigDecimal("9.999")) > 0) {
+                        newRatio = new BigDecimal("9.999");
+                    }
+                    item.setPortionRatio(newRatio);
+                    item.setEffectiveVolumeCm3(item.getEffectiveVolumeCm3().multiply(scale).setScale(2, RoundingMode.HALF_UP));
+                    item.setEstimatedWeightG(item.getEstimatedWeightG().multiply(scale).setScale(2, RoundingMode.HALF_UP));
+                    item.setCalculatedKcal(item.getCalculatedKcal().multiply(scale).setScale(2, RoundingMode.HALF_UP));
+                    item.setProteinG(item.getProteinG().multiply(scale).setScale(2, RoundingMode.HALF_UP));
+                    item.setCarbG(item.getCarbG().multiply(scale).setScale(2, RoundingMode.HALF_UP));
+                    item.setFatG(item.getFatG().multiply(scale).setScale(2, RoundingMode.HALF_UP));
+
+                    sumVol = sumVol.add(item.getEffectiveVolumeCm3());
+                    sumWeight = sumWeight.add(item.getEstimatedWeightG());
+                    sumKcal = sumKcal.add(item.getCalculatedKcal());
+                    sumP = sumP.add(item.getProteinG());
+                    sumC = sumC.add(item.getCarbG());
+                    sumF = sumF.add(item.getFatG());
+                }
+
+                mealLog.setTotalVolumeCm3(sumVol.setScale(2, RoundingMode.HALF_UP));
+                mealLog.setTotalWeightG(sumWeight.setScale(2, RoundingMode.HALF_UP));
+                mealLog.setTotalKcal(sumKcal.setScale(2, RoundingMode.HALF_UP));
+                mealLog.setTotalProteinG(sumP.setScale(2, RoundingMode.HALF_UP));
+                mealLog.setTotalCarbG(sumC.setScale(2, RoundingMode.HALF_UP));
+                mealLog.setTotalFatG(sumF.setScale(2, RoundingMode.HALF_UP));
+            } else {
+                mealLog.setTotalVolumeCm3(mealLog.getTotalVolumeCm3().multiply(scale).setScale(2, RoundingMode.HALF_UP));
+                mealLog.setTotalWeightG(mealLog.getTotalWeightG().multiply(scale).setScale(2, RoundingMode.HALF_UP));
+                mealLog.setTotalKcal(mealLog.getTotalKcal().multiply(scale).setScale(2, RoundingMode.HALF_UP));
+                mealLog.setTotalProteinG(mealLog.getTotalProteinG().multiply(scale).setScale(2, RoundingMode.HALF_UP));
+                mealLog.setTotalCarbG(mealLog.getTotalCarbG().multiply(scale).setScale(2, RoundingMode.HALF_UP));
+                mealLog.setTotalFatG(mealLog.getTotalFatG().multiply(scale).setScale(2, RoundingMode.HALF_UP));
+            }
+        }
+
+        MealLog updated = mealLogRepository.save(mealLog);
+        log.info("[MEAL SERVICE] Updated meal log ID={} by user={}", id, authenticatedUsername);
+        return mapToDTO(updated);
+    }
+
+    @Override
+    @Transactional
+    public void deleteMealLog(Long id, String authenticatedUsername, String authenticatedRole) {
+        MealLog mealLog = mealLogRepository.findWithItemsById(id)
+                .orElseThrow(() -> new EntityNotFoundException("Meal log not found with ID: " + id));
+
+        SecurityHeaderUtils.assertOwnerOrAdmin(mealLog.getUsername(), authenticatedUsername, authenticatedRole);
+        mealLogRepository.delete(mealLog);
+        log.info("[MEAL SERVICE] Deleted meal log ID={} (owner={}) by user={}", id, mealLog.getUsername(), authenticatedUsername);
     }
 
     @Override

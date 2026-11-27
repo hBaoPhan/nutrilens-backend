@@ -112,9 +112,27 @@ public class AuthServiceImpl implements AuthService {
         if (request.getFitnessGoal() != null && !request.getFitnessGoal().isBlank()) {
             user.setFitnessGoal(request.getFitnessGoal());
         }
+        if (request.getHealthConditions() != null) {
+            user.setHealthConditions(normalizeCodeList(request.getHealthConditions()));
+        }
+        if (request.getAllergies() != null) {
+            user.setAllergies(normalizeCodeList(request.getAllergies()));
+        }
 
         User updatedUser = userRepository.save(user);
         return mapToAuthResponse(updatedUser, null);
+    }
+
+    private String normalizeCodeList(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        return java.util.Arrays.stream(raw.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .map(String::toUpperCase)
+                .distinct()
+                .collect(java.util.stream.Collectors.joining(","));
     }
 
     @Override
@@ -157,6 +175,8 @@ public class AuthServiceImpl implements AuthService {
                 .age(user.getAge())
                 .activityLevel(user.getActivityLevel())
                 .fitnessGoal(user.getFitnessGoal())
+                .healthConditions(user.getHealthConditions() != null ? user.getHealthConditions() : "")
+                .allergies(user.getAllergies() != null ? user.getAllergies() : "")
                 .build();
     }
 
@@ -173,6 +193,8 @@ public class AuthServiceImpl implements AuthService {
                 .age(user.getAge())
                 .activityLevel(user.getActivityLevel())
                 .fitnessGoal(user.getFitnessGoal())
+                .healthConditions(user.getHealthConditions() != null ? user.getHealthConditions() : "")
+                .allergies(user.getAllergies() != null ? user.getAllergies() : "")
                 .role(user.getRole())
                 .build();
     }

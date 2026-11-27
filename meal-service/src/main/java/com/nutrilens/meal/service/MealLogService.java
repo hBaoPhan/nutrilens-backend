@@ -3,6 +3,7 @@ package com.nutrilens.meal.service;
 import com.nutrilens.meal.dto.AdminSystemStatsResponseDTO;
 import com.nutrilens.meal.dto.CreateMealLogRequestDTO;
 import com.nutrilens.meal.dto.MealLogResponseDTO;
+import com.nutrilens.meal.dto.UpdateMealLogRequestDTO;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
@@ -16,6 +17,8 @@ public interface MealLogService {
     Page<MealLogResponseDTO> getFilteredMealLogs(String username, String date, String mealType, Pageable pageable);
     MealLogResponseDTO getMealLogById(Long id);
     MealLogResponseDTO createMealLog(CreateMealLogRequestDTO request);
+    MealLogResponseDTO updateMealLog(Long id, UpdateMealLogRequestDTO request, String authenticatedUsername, String authenticatedRole);
+    void deleteMealLog(Long id, String authenticatedUsername, String authenticatedRole);
     BigDecimal getTodayCalories(String username);
     AdminSystemStatsResponseDTO getAdminSystemStats();
 }

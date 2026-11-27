@@ -5,6 +5,7 @@ import com.nutrilens.common.security.SecurityHeaderUtils;
 import com.nutrilens.meal.dto.AdminSystemStatsResponseDTO;
 import com.nutrilens.meal.dto.CreateMealLogRequestDTO;
 import com.nutrilens.meal.dto.MealLogResponseDTO;
+import com.nutrilens.meal.dto.UpdateMealLogRequestDTO;
 import com.nutrilens.meal.service.MealLogService;
 import io.swagger.v3.oas.annotations.Hidden;
 import jakarta.validation.Valid;
@@ -116,6 +117,27 @@ public class MealLogController {
 
         MealLogResponseDTO created = mealLogService.createMealLog(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
+    }
+
+    @PutMapping("/api/v1/nutrition/meal-logs/{id}")
+    public ResponseEntity<MealLogResponseDTO> updateMealLog(
+            @PathVariable Long id,
+            @Valid @RequestBody UpdateMealLogRequestDTO request,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_USERNAME, required = false) String gatewayUsername,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_ROLE, required = false) String gatewayRole) {
+        String authenticatedUser = SecurityHeaderUtils.requireAuthenticatedUsername(gatewayUsername);
+        MealLogResponseDTO updated = mealLogService.updateMealLog(id, request, authenticatedUser, gatewayRole);
+        return ResponseEntity.ok(updated);
+    }
+
+    @DeleteMapping("/api/v1/nutrition/meal-logs/{id}")
+    public ResponseEntity<Void> deleteMealLog(
+            @PathVariable Long id,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_USERNAME, required = false) String gatewayUsername,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_ROLE, required = false) String gatewayRole) {
+        String authenticatedUser = SecurityHeaderUtils.requireAuthenticatedUsername(gatewayUsername);
+        mealLogService.deleteMealLog(id, authenticatedUser, gatewayRole);
+        return ResponseEntity.noContent().build();
     }
 
     @Hidden

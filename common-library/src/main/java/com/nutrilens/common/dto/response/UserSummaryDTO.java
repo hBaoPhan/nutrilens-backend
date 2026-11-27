@@ -21,5 +21,7 @@ public class UserSummaryDTO {
     private Integer age;
     private String activityLevel;
     private String fitnessGoal;
+    private String healthConditions;
+    private String allergies;
     private String role;
 }

@@ -31,4 +31,6 @@ public class AuthResponseDTO {
     private Integer age;
     private String activityLevel;
     private String fitnessGoal;
+    private String healthConditions;
+    private String allergies;
 }
