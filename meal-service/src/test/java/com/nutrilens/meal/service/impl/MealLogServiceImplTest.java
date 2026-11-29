@@ -46,6 +46,7 @@ class MealLogServiceImplTest {
 
         FoodItemDTO egg = FoodItemDTO.builder()
                 .id(15L).foodCode("BOILED_EGG").displayName("Trứng Gà Luộc")
+                .emoji("🥚").iconType("egg").iconBgColor("#FFF9E6").iconColor("#EA580C")
                 .densityGPerCm3(1.0).kcalPer100g(155.0).proteinPer100g(13.0).carbPer100g(1.1).fatPer100g(11.0)
                 .build();
         when(nutritionServiceClient.getFoodsByCodes(anyList())).thenReturn(List.of(egg));
@@ -76,6 +77,10 @@ class MealLogServiceImplTest {
         verify(nutritionServiceClient, never()).getFoodByCode(anyString());
         assertEquals(0, new BigDecimal("155.00").compareTo(result.getTotalKcal()));
         assertEquals(0, new BigDecimal("13.00").compareTo(result.getTotalProteinG()));
+        assertEquals("🥚", result.getItems().get(0).getEmoji());
+        assertEquals("egg", result.getItems().get(0).getIconType());
+        assertEquals("#FFF9E6", result.getItems().get(0).getIconBgColor());
+        assertEquals("#EA580C", result.getItems().get(0).getIconColor());
     }
 
     @Test

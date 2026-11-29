@@ -64,7 +64,8 @@ public class MealLogServiceImpl implements MealLogService {
         } else {
             logs = mealLogRepository.findAllByOrderByLoggedAtDesc();
         }
-        return logs.stream().map(this::mapToDTO).collect(Collectors.toList());
+        Map<String, FoodItemDTO> foodMetadata = fetchFoodCatalogForLogs(logs);
+        return logs.stream().map(l -> mapToDTO(l, foodMetadata)).collect(Collectors.toList());
     }
 
     @Override
@@ -78,7 +79,8 @@ public class MealLogServiceImpl implements MealLogService {
         } else {
             logs = mealLogRepository.findAllByOrderByLoggedAtDesc(pageable);
         }
-        return logs.map(this::mapToDTO);
+        Map<String, FoodItemDTO> foodMetadata = fetchFoodCatalogForLogs(logs.getContent());
+        return logs.map(l -> mapToDTO(l, foodMetadata));
     }
 
     @Override
@@ -89,7 +91,8 @@ public class MealLogServiceImpl implements MealLogService {
         String cleanMealType = (mealType != null && !mealType.trim().isEmpty() && !mealType.equalsIgnoreCase("ALL")) ? mealType.trim() : null;
 
         List<MealLog> logs = mealLogRepository.findFiltered(cleanUsername, range.start, range.end, cleanMealType);
-        return logs.stream().map(this::mapToDTO).collect(Collectors.toList());
+        Map<String, FoodItemDTO> foodMetadata = fetchFoodCatalogForLogs(logs);
+        return logs.stream().map(l -> mapToDTO(l, foodMetadata)).collect(Collectors.toList());
     }
 
     @Override
@@ -100,7 +103,8 @@ public class MealLogServiceImpl implements MealLogService {
         String cleanMealType = (mealType != null && !mealType.trim().isEmpty() && !mealType.equalsIgnoreCase("ALL")) ? mealType.trim() : null;
 
         Page<MealLog> logs = mealLogRepository.findFiltered(cleanUsername, range.start, range.end, cleanMealType, pageable);
-        return logs.map(this::mapToDTO);
+        Map<String, FoodItemDTO> foodMetadata = fetchFoodCatalogForLogs(logs.getContent());
+        return logs.map(l -> mapToDTO(l, foodMetadata));
     }
 
     @Override
@@ -108,7 +112,8 @@ public class MealLogServiceImpl implements MealLogService {
     public MealLogResponseDTO getMealLogById(Long id) {
         MealLog mealLog = mealLogRepository.findWithItemsById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Meal log not found with ID: " + id));
-        return mapToDTO(mealLog);
+        Map<String, FoodItemDTO> foodMetadata = fetchFoodCatalogForLogs(List.of(mealLog));
+        return mapToDTO(mealLog, foodMetadata);
     }
 
     @Override
@@ -174,7 +179,7 @@ public class MealLogServiceImpl implements MealLogService {
 
         MealLog updated = mealLogRepository.save(mealLog);
         log.info("[MEAL SERVICE] Updated meal log ID={} by user={}", id, authenticatedUsername);
-        return mapToDTO(updated);
+        return mapToDTO(updated, fetchFoodCatalogForLogs(List.of(updated)));
     }
 
     @Override
@@ -338,7 +343,7 @@ public class MealLogServiceImpl implements MealLogService {
             }
         }
 
-        return mapToDTO(savedLog);
+        return mapToDTO(savedLog, foodCatalogByCode);
     }
 
     @Override
@@ -409,7 +414,28 @@ public class MealLogServiceImpl implements MealLogService {
                 .map(c -> c.trim().toUpperCase())
                 .distinct()
                 .collect(Collectors.toList());
-        if (codes.isEmpty()) {
+        return fetchFoodCatalogByCodes(codes);
+    }
+
+    private Map<String, FoodItemDTO> fetchFoodCatalogForLogs(List<MealLog> logs) {
+        if (logs == null || logs.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<String> codes = logs.stream()
+                .filter(Objects::nonNull)
+                .map(MealLog::getItems)
+                .filter(Objects::nonNull)
+                .flatMap(List::stream)
+                .map(MealItem::getFoodCode)
+                .filter(c -> c != null && !c.isBlank())
+                .map(c -> c.trim().toUpperCase())
+                .distinct()
+                .collect(Collectors.toList());
+        return fetchFoodCatalogByCodes(codes);
+    }
+
+    private Map<String, FoodItemDTO> fetchFoodCatalogByCodes(List<String> codes) {
+        if (codes == null || codes.isEmpty()) {
             return Collections.emptyMap();
         }
         try {
@@ -445,30 +471,43 @@ public class MealLogServiceImpl implements MealLogService {
 
     private record DateRange(LocalDateTime start, LocalDateTime end) {}
 
-    private MealLogResponseDTO mapToDTO(MealLog logEntity) {
+    private MealLogResponseDTO mapToDTO(MealLog logEntity, Map<String, FoodItemDTO> foodMetadata) {
         BigDecimal userWeight = BigDecimal.valueOf(65.0);
         int runMins = computeBurnMinutes(logEntity.getTotalKcal(), RUNNING_MET, userWeight);
         int walkMins = computeBurnMinutes(logEntity.getTotalKcal(), WALKING_MET, userWeight);
 
+        Map<String, FoodItemDTO> safeMetadata = foodMetadata != null ? foodMetadata : Collections.emptyMap();
         List<MealItem> rawItems = logEntity.getItems() != null ? logEntity.getItems() : Collections.emptyList();
-        List<MealItemResponseDTO> itemDTOs = rawItems.stream().map(item ->
-                MealItemResponseDTO.builder()
-                        .id(item.getId())
-                        .foodDensityId(item.getFoodDensityId())
-                        .foodCode(item.getFoodCode())
-                        .foodName(item.getFoodName())
-                        .emoji("🥗")
-                        .rawVolumeCm3(item.getRawVolumeCm3())
-                        .portionRatio(item.getPortionRatio())
-                        .effectiveVolumeCm3(item.getEffectiveVolumeCm3())
-                        .estimatedWeightG(item.getEstimatedWeightG())
-                        .calculatedKcal(item.getCalculatedKcal())
-                        .proteinG(item.getProteinG())
-                        .carbG(item.getCarbG())
-                        .fatG(item.getFatG())
-                        .confidenceScore(item.getConfidenceScore())
-                        .build()
-        ).collect(Collectors.toList());
+        List<MealItemResponseDTO> itemDTOs = rawItems.stream().map(item -> {
+            String normalizedCode = item.getFoodCode() != null ? item.getFoodCode().trim().toUpperCase() : "";
+            FoodItemDTO meta = safeMetadata.get(normalizedCode);
+            String emoji = (meta != null && meta.getEmoji() != null && !meta.getEmoji().isBlank()) ? meta.getEmoji() : "🥗";
+            String iconType = (meta != null && meta.getIconType() != null && !meta.getIconType().isBlank()) ? meta.getIconType() : "salad";
+            String iconBgColor = (meta != null && meta.getIconBgColor() != null && !meta.getIconBgColor().isBlank()) ? meta.getIconBgColor() : "#FFEFE6";
+            String iconColor = (meta != null && meta.getIconColor() != null && !meta.getIconColor().isBlank()) ? meta.getIconColor() : "#F37340";
+            String category = (meta != null && meta.getCategory() != null && !meta.getCategory().isBlank()) ? meta.getCategory() : null;
+
+            return MealItemResponseDTO.builder()
+                    .id(item.getId())
+                    .foodDensityId(item.getFoodDensityId())
+                    .foodCode(item.getFoodCode())
+                    .foodName(item.getFoodName())
+                    .category(category)
+                    .emoji(emoji)
+                    .iconType(iconType)
+                    .iconBgColor(iconBgColor)
+                    .iconColor(iconColor)
+                    .rawVolumeCm3(item.getRawVolumeCm3())
+                    .portionRatio(item.getPortionRatio())
+                    .effectiveVolumeCm3(item.getEffectiveVolumeCm3())
+                    .estimatedWeightG(item.getEstimatedWeightG())
+                    .calculatedKcal(item.getCalculatedKcal())
+                    .proteinG(item.getProteinG())
+                    .carbG(item.getCarbG())
+                    .fatG(item.getFatG())
+                    .confidenceScore(item.getConfidenceScore())
+                    .build();
+        }).collect(Collectors.toList());
 
         String displayTime = logEntity.getLoggedAt() != null ? logEntity.getLoggedAt().format(DATE_FORMATTER) : "";
         String derivedFoodName = !rawItems.isEmpty()

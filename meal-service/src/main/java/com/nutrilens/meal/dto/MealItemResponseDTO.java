@@ -16,7 +16,11 @@ public class MealItemResponseDTO {
     private Long foodDensityId;
     private String foodCode;
     private String foodName;
+    private String category;
     private String emoji;
+    private String iconType;
+    private String iconBgColor;
+    private String iconColor;
     private BigDecimal rawVolumeCm3;
     private BigDecimal portionRatio;
     private BigDecimal effectiveVolumeCm3;
