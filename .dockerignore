@@ -1,0 +1,10 @@
+# Exclude host build outputs, IDE files, and VCS metadata from Docker build context
+**/target
+!**/target/dummy
+.git
+.gitignore
+.idea
+*.iml
+*.log
+.DS_Store
+Thumbs.db
