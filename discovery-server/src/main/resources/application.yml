@@ -16,6 +16,8 @@ eureka:
   server:
     wait-time-in-ms-when-sync-empty: 0
     response-cache-update-interval-ms: 3000
+    eviction-interval-timer-in-ms: 5000
+    enable-self-preservation: false
 
 management:
   endpoints:

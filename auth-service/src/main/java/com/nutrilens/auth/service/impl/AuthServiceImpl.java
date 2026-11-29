@@ -2,35 +2,54 @@ package com.nutrilens.auth.service.impl;
 
 import com.nutrilens.auth.dto.AuthResponseDTO;
 import com.nutrilens.auth.dto.LoginRequestDTO;
+import com.nutrilens.auth.dto.LogoutRequestDTO;
+import com.nutrilens.auth.dto.RefreshTokenRequestDTO;
 import com.nutrilens.auth.dto.RegisterRequestDTO;
 import com.nutrilens.auth.dto.UpdateProfileRequestDTO;
+import com.nutrilens.auth.entity.RefreshToken;
 import com.nutrilens.auth.entity.User;
+import com.nutrilens.auth.repository.RefreshTokenRepository;
 import com.nutrilens.auth.repository.UserRepository;
 import com.nutrilens.auth.security.JwtTokenProvider;
+import com.nutrilens.auth.security.TokenBlacklistService;
 import com.nutrilens.auth.service.AuthService;
 import com.nutrilens.common.dto.response.UserSummaryDTO;
+import com.nutrilens.common.event.UserProfileUpdatedEvent;
 import com.nutrilens.common.exception.BadRequestException;
 import com.nutrilens.common.exception.EntityNotFoundException;
 import com.nutrilens.common.exception.UnauthorizedException;
+import com.nutrilens.common.security.JwtUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.security.SecureRandom;
+import java.time.LocalDateTime;
+import java.util.Base64;
 
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class AuthServiceImpl implements AuthService {
 
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
     private final UserRepository userRepository;
+    private final RefreshTokenRepository refreshTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
+    private final TokenBlacklistService tokenBlacklistService;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional
     public AuthResponseDTO login(LoginRequestDTO request) {
         log.info("[AUTH SERVICE] Login attempt for user: {}", request.getUsername());
         User user = userRepository.findByUsername(request.getUsername())
@@ -43,8 +62,9 @@ public class AuthServiceImpl implements AuthService {
         }
 
         String token = jwtTokenProvider.generateToken(user);
+        String refreshToken = issueRefreshToken(user);
         log.info("[AUTH SERVICE] Login successful for user: {}", user.getUsername());
-        return mapToAuthResponse(user, token);
+        return mapToAuthResponse(user, token, refreshToken);
     }
 
     @Override
@@ -75,8 +95,81 @@ public class AuthServiceImpl implements AuthService {
                 .build();
 
         User savedUser = userRepository.save(newUser);
+        publishUserProfileUpdated(savedUser);
         String token = jwtTokenProvider.generateToken(savedUser);
-        return mapToAuthResponse(savedUser, token);
+        String refreshToken = issueRefreshToken(savedUser);
+        return mapToAuthResponse(savedUser, token, refreshToken);
+    }
+
+    @Override
+    @Transactional
+    public AuthResponseDTO refreshToken(RefreshTokenRequestDTO request) {
+        String rawRefresh = request.getRefreshToken().trim();
+        String hash = JwtUtils.sha256Hex(rawRefresh);
+
+        RefreshToken stored = refreshTokenRepository.findByTokenHash(hash)
+                .orElseThrow(() -> new UnauthorizedException("Unauthorized: Invalid refresh token"));
+
+        if (Boolean.TRUE.equals(stored.getRevoked())) {
+            // Replay of an already-rotated/revoked refresh token -> revoke all sessions for safety
+            refreshTokenRepository.revokeAllActiveByUserId(stored.getUserId());
+            log.warn("[AUTH SERVICE] Refresh token replay detected for userId={}; revoked all active sessions", stored.getUserId());
+            throw new UnauthorizedException("Unauthorized: Refresh token has been revoked");
+        }
+
+        if (stored.getExpiresAt().isBefore(LocalDateTime.now())) {
+            stored.setRevoked(true);
+            refreshTokenRepository.save(stored);
+            throw new UnauthorizedException("Unauthorized: Refresh token has expired");
+        }
+
+        User user = userRepository.findById(stored.getUserId())
+                .filter(User::getIsActive)
+                .orElseThrow(() -> new UnauthorizedException("Unauthorized: User account is inactive"));
+
+        // Rotate refresh token: revoke old token and issue a fresh pair
+        stored.setRevoked(true);
+        refreshTokenRepository.save(stored);
+
+        String newAccessToken = jwtTokenProvider.generateToken(user);
+        String newRefreshToken = issueRefreshToken(user);
+        log.info("[AUTH SERVICE] Rotated refresh token for user: {}", user.getUsername());
+        return mapToAuthResponse(user, newAccessToken, newRefreshToken);
+    }
+
+    @Override
+    @Transactional
+    public void logout(String username, String authorizationHeader, LogoutRequestDTO request) {
+        tokenBlacklistService.blacklistAccessToken(authorizationHeader);
+
+        if (request != null && request.getRefreshToken() != null && !request.getRefreshToken().isBlank()) {
+            String hash = JwtUtils.sha256Hex(request.getRefreshToken().trim());
+            refreshTokenRepository.findByTokenHash(hash).ifPresent(rt -> {
+                rt.setRevoked(true);
+                refreshTokenRepository.save(rt);
+            });
+        } else if (username != null && !username.isBlank()) {
+            userRepository.findByUsername(username.trim())
+                    .ifPresent(user -> refreshTokenRepository.revokeAllActiveByUserId(user.getId()));
+        }
+        log.info("[AUTH SERVICE] Logout completed for user: {}", username);
+    }
+
+    private String issueRefreshToken(User user) {
+        byte[] bytes = new byte[32];
+        SECURE_RANDOM.nextBytes(bytes);
+        String rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        String hash = JwtUtils.sha256Hex(rawToken);
+        long ttlSeconds = Math.max(60L, jwtTokenProvider.getRefreshExpirationMs() / 1000L);
+
+        RefreshToken entity = RefreshToken.builder()
+                .userId(user.getId())
+                .tokenHash(hash)
+                .expiresAt(LocalDateTime.now().plusSeconds(ttlSeconds))
+                .revoked(false)
+                .build();
+        refreshTokenRepository.save(entity);
+        return rawToken;
     }
 
     @Override
@@ -85,7 +178,7 @@ public class AuthServiceImpl implements AuthService {
         User user = userRepository.findByUsername(username)
                 .filter(User::getIsActive)
                 .orElseThrow(() -> new EntityNotFoundException("User not found: " + username));
-        return mapToAuthResponse(user, null);
+        return mapToAuthResponse(user, null, null);
     }
 
     @Override
@@ -120,7 +213,30 @@ public class AuthServiceImpl implements AuthService {
         }
 
         User updatedUser = userRepository.save(user);
-        return mapToAuthResponse(updatedUser, null);
+        publishUserProfileUpdated(updatedUser);
+        return mapToAuthResponse(updatedUser, null, null);
+    }
+
+    private void publishUserProfileUpdated(User user) {
+        if (eventPublisher == null || user == null) {
+            return;
+        }
+        eventPublisher.publishEvent(UserProfileUpdatedEvent.builder()
+                .userId(user.getId())
+                .username(user.getUsername())
+                .email(user.getEmail())
+                .fullName(user.getFullName())
+                .role(user.getRole())
+                .weightKg(user.getWeightKg())
+                .heightCm(user.getHeightCm())
+                .dailyCalorieGoal(user.getDailyCalorieGoal())
+                .gender(user.getGender())
+                .age(user.getAge())
+                .activityLevel(user.getActivityLevel())
+                .fitnessGoal(user.getFitnessGoal())
+                .healthConditions(user.getHealthConditions() != null ? user.getHealthConditions() : "")
+                .allergies(user.getAllergies() != null ? user.getAllergies() : "")
+                .build());
     }
 
     private String normalizeCodeList(String raw) {
@@ -159,9 +275,10 @@ public class AuthServiceImpl implements AuthService {
         return userRepository.countByIsActiveTrue();
     }
 
-    private AuthResponseDTO mapToAuthResponse(User user, String token) {
+    private AuthResponseDTO mapToAuthResponse(User user, String token, String refreshToken) {
         return AuthResponseDTO.builder()
                 .token(token)
+                .refreshToken(refreshToken)
                 .tokenType("Bearer")
                 .userId(user.getId())
                 .username(user.getUsername())

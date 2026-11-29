@@ -8,11 +8,13 @@ import com.nutrilens.common.security.JwtUtils;
 import com.nutrilens.common.security.SecurityHeaderUtils;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
 import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -24,6 +26,7 @@ import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -32,12 +35,21 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
 
     private final String jwtSecret;
     private final ObjectMapper objectMapper;
+    private final ReactiveStringRedisTemplate redisTemplate;
 
-    public JwtAuthFilter(@Value("${jwt.secret}") String jwtSecret) {
+    public JwtAuthFilter(String jwtSecret) {
+        this(jwtSecret, null);
+    }
+
+    @Autowired
+    public JwtAuthFilter(
+            @Value("${jwt.secret}") String jwtSecret,
+            @Autowired(required = false) ReactiveStringRedisTemplate redisTemplate) {
         if (jwtSecret == null || jwtSecret.isBlank() || jwtSecret.getBytes(StandardCharsets.UTF_8).length < 32) {
             throw new IllegalStateException("JWT_SECRET environment variable must be configured with at least 32 bytes");
         }
         this.jwtSecret = jwtSecret;
+        this.redisTemplate = redisTemplate;
         this.objectMapper = new ObjectMapper();
         this.objectMapper.registerModule(new JavaTimeModule());
     }
@@ -56,6 +68,7 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
     private static final List<String> PUBLIC_POST_PATHS = List.of(
             "/api/v1/auth/login",
             "/api/v1/auth/register",
+            "/api/v1/auth/refresh",
             "/api/v1/nutrition/volumetric-analyze",
             "/api/v1/nutrition/multi-volumetric-analyze",
             "/api/v1/vision/segment"
@@ -124,6 +137,19 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
             }
 
             ServerHttpRequest mutatedRequest = attachIdentityHeaders(sanitizedRequest, claims);
+            if (redisTemplate != null) {
+                String blacklistKey = JwtUtils.REDIS_BLACKLIST_PREFIX
+                        + JwtUtils.resolveBlacklistIdentifier(claims, token);
+                return redisTemplate.hasKey(blacklistKey)
+                        .timeout(Duration.ofMillis(800))
+                        .onErrorReturn(false)
+                        .flatMap(revoked -> {
+                            if (Boolean.TRUE.equals(revoked)) {
+                                return onError(exchange, "Unauthorized: Token has been revoked", HttpStatus.UNAUTHORIZED);
+                            }
+                            return chain.filter(exchange.mutate().request(mutatedRequest).build());
+                        });
+            }
             return chain.filter(exchange.mutate().request(mutatedRequest).build());
         } catch (JwtException | IllegalArgumentException e) {
             return onError(exchange, "Unauthorized: Token is expired or signature is invalid", HttpStatus.UNAUTHORIZED);

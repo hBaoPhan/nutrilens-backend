@@ -6,6 +6,7 @@ import io.jsonwebtoken.Jwts;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
@@ -18,6 +19,9 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class JwtAuthFilterTest {
 
@@ -166,6 +170,37 @@ class JwtAuthFilterTest {
         MockServerWebExchange exchange = MockServerWebExchange.from(request);
 
         filter.filter(exchange, ex -> Mono.empty()).block();
+
+        assertEquals(HttpStatus.UNAUTHORIZED, exchange.getResponse().getStatusCode());
+    }
+
+    @Test
+    void postAuthRefresh_isPubliclyAllowed() {
+        MockServerHttpRequest request = MockServerHttpRequest.post("/api/v1/auth/refresh").build();
+        MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        filter.filter(exchange, ex -> {
+            forwarded.set(ex);
+            return Mono.empty();
+        }).block();
+
+        assertNotNull(forwarded.get());
+    }
+
+    @Test
+    void blacklistedTokenInRedis_isRejectedWith401() {
+        ReactiveStringRedisTemplate mockRedis = mock(ReactiveStringRedisTemplate.class);
+        when(mockRedis.hasKey(anyString())).thenReturn(Mono.just(true));
+
+        JwtAuthFilter redisAwareFilter = new JwtAuthFilter(TEST_SECRET, mockRedis);
+        String validToken = createToken("baophan", "ROLE_USER", 2L, 60_000L);
+        MockServerHttpRequest request = MockServerHttpRequest.get("/api/v1/auth/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + validToken)
+                .build();
+        MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+        redisAwareFilter.filter(exchange, ex -> Mono.empty()).block();
 
         assertEquals(HttpStatus.UNAUTHORIZED, exchange.getResponse().getStatusCode());
     }

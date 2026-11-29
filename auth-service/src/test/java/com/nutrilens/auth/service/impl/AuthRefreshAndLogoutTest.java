@@ -1,0 +1,151 @@
+package com.nutrilens.auth.service.impl;
+
+import com.nutrilens.auth.dto.AuthResponseDTO;
+import com.nutrilens.auth.dto.LoginRequestDTO;
+import com.nutrilens.auth.dto.LogoutRequestDTO;
+import com.nutrilens.auth.dto.RefreshTokenRequestDTO;
+import com.nutrilens.auth.entity.RefreshToken;
+import com.nutrilens.auth.entity.User;
+import com.nutrilens.auth.repository.RefreshTokenRepository;
+import com.nutrilens.auth.repository.UserRepository;
+import com.nutrilens.auth.security.JwtTokenProvider;
+import com.nutrilens.auth.security.TokenBlacklistService;
+import com.nutrilens.common.exception.UnauthorizedException;
+import com.nutrilens.common.security.JwtUtils;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class AuthRefreshAndLogoutTest {
+
+    private static final String TEST_SECRET = "test-jwt-secret-key-at-least-32-bytes-long-0123456789";
+
+    @Mock
+    private UserRepository userRepository;
+    @Mock
+    private RefreshTokenRepository refreshTokenRepository;
+    @Mock
+    private PasswordEncoder passwordEncoder;
+    @Mock
+    private TokenBlacklistService tokenBlacklistService;
+
+    private JwtTokenProvider jwtTokenProvider;
+    private AuthServiceImpl authService;
+    private User sampleUser;
+
+    @BeforeEach
+    void setUp() {
+        jwtTokenProvider = new JwtTokenProvider(TEST_SECRET, 3600_000L, 2592000_000L);
+        authService = new AuthServiceImpl(
+                userRepository,
+                refreshTokenRepository,
+                passwordEncoder,
+                jwtTokenProvider,
+                tokenBlacklistService
+        );
+        sampleUser = User.builder()
+                .id(2L)
+                .username("baophan")
+                .email("bao@nutrilens.ai")
+                .passwordHash("encoded-hash")
+                .fullName("Bao Phan")
+                .role("ROLE_USER")
+                .weightKg(new BigDecimal("65.00"))
+                .heightCm(new BigDecimal("170.00"))
+                .dailyCalorieGoal(2000)
+                .isActive(true)
+                .build();
+    }
+
+    @Test
+    void login_issuesAccessJwtWithJtiAndHashedRefreshToken() {
+        when(userRepository.findByUsername("baophan")).thenReturn(Optional.of(sampleUser));
+        when(passwordEncoder.matches("secret", "encoded-hash")).thenReturn(true);
+        when(refreshTokenRepository.save(any(RefreshToken.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AuthResponseDTO resp = authService.login(new LoginRequestDTO("baophan", "secret"));
+
+        assertNotNull(resp.getToken());
+        assertNotNull(resp.getRefreshToken());
+        assertNotNull(jwtTokenProvider.extractAllClaims(resp.getToken()).getId());
+
+        ArgumentCaptor<RefreshToken> captor = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(refreshTokenRepository).save(captor.capture());
+        assertEquals(JwtUtils.sha256Hex(resp.getRefreshToken()), captor.getValue().getTokenHash());
+        assertNotEquals(resp.getRefreshToken(), captor.getValue().getTokenHash());
+        assertFalse(captor.getValue().getRevoked());
+    }
+
+    @Test
+    void refreshToken_rotatesValidTokenAndIssuesNewPair() {
+        String rawOld = "old-refresh-token-value";
+        RefreshToken existing = RefreshToken.builder()
+                .id(10L)
+                .userId(2L)
+                .tokenHash(JwtUtils.sha256Hex(rawOld))
+                .expiresAt(LocalDateTime.now().plusDays(10))
+                .revoked(false)
+                .build();
+
+        when(refreshTokenRepository.findByTokenHash(existing.getTokenHash())).thenReturn(Optional.of(existing));
+        when(userRepository.findById(2L)).thenReturn(Optional.of(sampleUser));
+        when(refreshTokenRepository.save(any(RefreshToken.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AuthResponseDTO resp = authService.refreshToken(new RefreshTokenRequestDTO(rawOld));
+
+        assertTrue(existing.getRevoked());
+        assertNotNull(resp.getToken());
+        assertNotNull(resp.getRefreshToken());
+        assertNotEquals(rawOld, resp.getRefreshToken());
+    }
+
+    @Test
+    void refreshToken_whenRevokedTokenReplayed_revokesAllUserSessions() {
+        String rawStolen = "stolen-replayed-token";
+        RefreshToken revoked = RefreshToken.builder()
+                .id(11L)
+                .userId(2L)
+                .tokenHash(JwtUtils.sha256Hex(rawStolen))
+                .expiresAt(LocalDateTime.now().plusDays(10))
+                .revoked(true)
+                .build();
+
+        when(refreshTokenRepository.findByTokenHash(revoked.getTokenHash())).thenReturn(Optional.of(revoked));
+
+        assertThrows(UnauthorizedException.class,
+                () -> authService.refreshToken(new RefreshTokenRequestDTO(rawStolen)));
+        verify(refreshTokenRepository).revokeAllActiveByUserId(2L);
+    }
+
+    @Test
+    void logout_blacklistsAccessTokenAndRevokesRefreshToken() {
+        String rawRefresh = "active-refresh-token";
+        RefreshToken stored = RefreshToken.builder()
+                .id(12L)
+                .userId(2L)
+                .tokenHash(JwtUtils.sha256Hex(rawRefresh))
+                .expiresAt(LocalDateTime.now().plusDays(5))
+                .revoked(false)
+                .build();
+        when(refreshTokenRepository.findByTokenHash(stored.getTokenHash())).thenReturn(Optional.of(stored));
+
+        authService.logout("baophan", "Bearer some.jwt.token", new LogoutRequestDTO(rawRefresh));
+
+        verify(tokenBlacklistService).blacklistAccessToken("Bearer some.jwt.token");
+        assertTrue(stored.getRevoked());
+        verify(refreshTokenRepository).save(stored);
+    }
+}

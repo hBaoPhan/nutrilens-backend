@@ -1,5 +1,6 @@
 package com.nutrilens.meal.service.impl;
 
+import com.nutrilens.common.event.WaterUpdatedEvent;
 import com.nutrilens.common.exception.BadRequestException;
 import com.nutrilens.meal.dto.AddWaterIntakeRequestDTO;
 import com.nutrilens.meal.dto.WaterIntakeResponseDTO;
@@ -8,6 +9,8 @@ import com.nutrilens.meal.repository.DailyWaterIntakeRepository;
 import com.nutrilens.meal.service.WaterIntakeService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,6 +29,9 @@ public class WaterIntakeServiceImpl implements WaterIntakeService {
     private static final int DEFAULT_GOAL_ML = 2300;
 
     private final DailyWaterIntakeRepository waterIntakeRepository;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Override
     @Transactional(readOnly = true)
@@ -82,6 +88,7 @@ public class WaterIntakeServiceImpl implements WaterIntakeService {
 
         DailyWaterIntake updated = waterIntakeRepository.findByUsernameIgnoreCaseAndLogDate(cleanUser, targetDate)
                 .orElseThrow(() -> new IllegalStateException("Failed to load daily water intake after upsert"));
+        publishWaterUpdatedEvent(updated, request.getDeltaMl());
         return mapToDTO(updated);
     }
 
@@ -99,7 +106,22 @@ public class WaterIntakeServiceImpl implements WaterIntakeService {
 
         DailyWaterIntake updated = waterIntakeRepository.findByUsernameIgnoreCaseAndLogDate(cleanUser, today)
                 .orElseThrow(() -> new IllegalStateException("Failed to load daily water intake after reset"));
+        publishWaterUpdatedEvent(updated, 0);
         return mapToDTO(updated);
+    }
+
+    private void publishWaterUpdatedEvent(DailyWaterIntake entity, Integer deltaMl) {
+        if (eventPublisher == null || entity == null || entity.getUsername() == null) {
+            return;
+        }
+        eventPublisher.publishEvent(WaterUpdatedEvent.builder()
+                .username(entity.getUsername())
+                .userId(entity.getUserId())
+                .logDate(entity.getLogDate() != null ? entity.getLogDate().toString() : LocalDate.now(VN_ZONE).toString())
+                .amountMl(entity.getAmountMl() != null ? entity.getAmountMl() : 0)
+                .goalMl(entity.getGoalMl() != null ? entity.getGoalMl() : DEFAULT_GOAL_ML)
+                .deltaMl(deltaMl != null ? deltaMl : 0)
+                .build());
     }
 
     private LocalDate parseDateOrToday(String rawDate) {

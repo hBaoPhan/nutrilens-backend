@@ -17,6 +17,7 @@ public class AuthResponseDTO {
     @Builder.Default
     private String message = "Success";
     private String token;
+    private String refreshToken;
     @Builder.Default
     private String tokenType = "Bearer";
     private Long userId;

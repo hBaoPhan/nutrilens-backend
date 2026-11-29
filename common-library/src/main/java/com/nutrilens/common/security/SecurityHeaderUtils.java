@@ -12,6 +12,8 @@ public final class SecurityHeaderUtils {
     public static final String HEADER_USER_ROLE = "X-User-Role";
     public static final String HEADER_USER_ID = "X-User-Id";
     public static final String HEADER_INTERNAL_TOKEN = "X-Internal-Token";
+    public static final String HEADER_CORRELATION_ID = "X-Correlation-ID";
+    public static final String MDC_CORRELATION_ID = "correlationId";
 
     public static final String ROLE_ADMIN = "ROLE_ADMIN";
     public static final String ROLE_NUTRITIONIST = "ROLE_NUTRITIONIST";

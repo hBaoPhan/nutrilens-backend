@@ -2,6 +2,8 @@ package com.nutrilens.auth.controller;
 
 import com.nutrilens.auth.dto.AuthResponseDTO;
 import com.nutrilens.auth.dto.LoginRequestDTO;
+import com.nutrilens.auth.dto.LogoutRequestDTO;
+import com.nutrilens.auth.dto.RefreshTokenRequestDTO;
 import com.nutrilens.auth.dto.RegisterRequestDTO;
 import com.nutrilens.auth.dto.UpdateProfileRequestDTO;
 import com.nutrilens.auth.service.AuthService;
@@ -12,10 +14,13 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -42,6 +47,30 @@ public class AuthController {
         response.setSuccess(true);
         response.setMessage("User registered successfully");
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @PostMapping("/refresh")
+    public ResponseEntity<AuthResponseDTO> refreshToken(@Valid @RequestBody RefreshTokenRequestDTO request) {
+        AuthResponseDTO response = authService.refreshToken(request);
+        response.setSuccess(true);
+        response.setMessage("Token refreshed successfully");
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/logout")
+    public ResponseEntity<Map<String, Object>> logout(
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_USERNAME, required = false) String gatewayUsername,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorizationHeader,
+            Authentication authentication,
+            @RequestBody(required = false) LogoutRequestDTO request) {
+        String authenticatedUser = (gatewayUsername != null && !gatewayUsername.isBlank())
+                ? gatewayUsername
+                : (authentication != null ? authentication.getName() : null);
+        authService.logout(authenticatedUser, authorizationHeader, request);
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "message", "Logged out successfully"
+        ));
     }
 
     @GetMapping("/profile")

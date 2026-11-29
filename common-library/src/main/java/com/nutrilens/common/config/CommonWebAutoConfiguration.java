@@ -1,6 +1,7 @@
 package com.nutrilens.common.config;
 
 import com.nutrilens.common.exception.GlobalExceptionHandler;
+import com.nutrilens.common.web.CorrelationIdMdcFilter;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
@@ -14,5 +15,11 @@ public class CommonWebAutoConfiguration {
     @ConditionalOnMissingBean
     public GlobalExceptionHandler globalExceptionHandler() {
         return new GlobalExceptionHandler();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public CorrelationIdMdcFilter correlationIdMdcFilter() {
+        return new CorrelationIdMdcFilter();
     }
 }

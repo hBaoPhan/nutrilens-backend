@@ -2,6 +2,7 @@ package com.nutrilens.meal.service.impl;
 
 import com.nutrilens.common.dto.response.FoodItemDTO;
 import com.nutrilens.common.dto.response.UserSummaryDTO;
+import com.nutrilens.common.event.MealLoggedEvent;
 import com.nutrilens.common.exception.EntityNotFoundException;
 import com.nutrilens.common.exception.UnauthorizedException;
 import com.nutrilens.common.security.SecurityHeaderUtils;
@@ -20,6 +21,8 @@ import com.nutrilens.meal.repository.MealLogRepository;
 import com.nutrilens.meal.service.MealLogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -48,6 +51,9 @@ public class MealLogServiceImpl implements MealLogService {
     private final MealItemRepository mealItemRepository;
     private final AuthServiceClient authServiceClient;
     private final NutritionServiceClient nutritionServiceClient;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     private static final BigDecimal RUNNING_MET = BigDecimal.valueOf(8.3);
     private static final BigDecimal WALKING_MET = BigDecimal.valueOf(3.8);
@@ -178,6 +184,7 @@ public class MealLogServiceImpl implements MealLogService {
         }
 
         MealLog updated = mealLogRepository.save(mealLog);
+        publishMealLoggedEvent(updated, "UPDATED");
         log.info("[MEAL SERVICE] Updated meal log ID={} by user={}", id, authenticatedUsername);
         return mapToDTO(updated, fetchFoodCatalogForLogs(List.of(updated)));
     }
@@ -190,6 +197,7 @@ public class MealLogServiceImpl implements MealLogService {
 
         SecurityHeaderUtils.assertOwnerOrAdmin(mealLog.getUsername(), authenticatedUsername, authenticatedRole);
         mealLogRepository.delete(mealLog);
+        publishMealLoggedEvent(mealLog, "DELETED");
         log.info("[MEAL SERVICE] Deleted meal log ID={} (owner={}) by user={}", id, mealLog.getUsername(), authenticatedUsername);
     }
 
@@ -343,7 +351,39 @@ public class MealLogServiceImpl implements MealLogService {
             }
         }
 
+        publishMealLoggedEvent(savedLog, "CREATED");
         return mapToDTO(savedLog, foodCatalogByCode);
+    }
+
+    private void publishMealLoggedEvent(MealLog mealLog, String action) {
+        if (eventPublisher == null || mealLog == null || mealLog.getUsername() == null) {
+            return;
+        }
+        LocalDate logDate = mealLog.getLoggedAt() != null
+                ? mealLog.getLoggedAt().toLocalDate()
+                : LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+        BigDecimal todayTotal = getTodayCalories(mealLog.getUsername());
+        List<String> foodCodes = mealLog.getItems() == null
+                ? Collections.emptyList()
+                : mealLog.getItems().stream()
+                .map(MealItem::getFoodCode)
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .distinct()
+                .collect(Collectors.toList());
+
+        eventPublisher.publishEvent(MealLoggedEvent.builder()
+                .username(mealLog.getUsername())
+                .userId(mealLog.getUserId())
+                .mealLogId(mealLog.getId())
+                .mealType(mealLog.getMealType())
+                .action(action)
+                .mealKcal(mealLog.getTotalKcal() != null ? mealLog.getTotalKcal() : BigDecimal.ZERO)
+                .todayTotalKcal(todayTotal)
+                .logDate(logDate.toString())
+                .foodCodes(foodCodes)
+                .build());
     }
 
     @Override

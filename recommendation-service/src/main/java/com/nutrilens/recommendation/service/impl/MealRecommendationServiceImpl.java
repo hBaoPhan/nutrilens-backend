@@ -8,15 +8,20 @@ import com.nutrilens.recommendation.client.MealServiceClient;
 import com.nutrilens.recommendation.client.NutritionServiceClient;
 import com.nutrilens.recommendation.dto.MealRecommendationResponseDTO;
 import com.nutrilens.recommendation.service.MealRecommendationService;
+import com.nutrilens.recommendation.store.RecommendationReadModelStore;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -28,16 +33,29 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
     private final MealServiceClient mealServiceClient;
     private final NutritionServiceClient nutritionServiceClient;
 
+    @Autowired(required = false)
+    private RecommendationReadModelStore readModelStore;
+
     @Override
     public MealRecommendationResponseDTO getNextMealRecommendation(String username) {
         if (username == null || username.isBlank()) {
             throw new UnauthorizedException("Unauthorized: Authenticated username is required");
         }
         String cleanUser = username.trim();
+        ZoneId vnZone = ZoneId.of("Asia/Ho_Chi_Minh");
+        LocalDate today = LocalDate.now(vnZone);
         log.info("[RECOMMENDATION SERVICE] Generating next meal recommendation for: {}", cleanUser);
 
-        // 1. Fetch user profile
-        UserSummaryDTO user = authServiceClient.getUserSummary(cleanUser);
+        // 1. Fetch user profile (CQRS Redis Read Model first -> OpenFeign fallback)
+        UserSummaryDTO user = (readModelStore != null)
+                ? readModelStore.getUserSummary(cleanUser).orElse(null)
+                : null;
+        if (user == null) {
+            user = authServiceClient.getUserSummary(cleanUser);
+            if (user != null && readModelStore != null) {
+                readModelStore.saveUserSummary(user);
+            }
+        }
         BigDecimal targetKcal = (user != null && user.getDailyCalorieGoal() != null)
                 ? BigDecimal.valueOf(user.getDailyCalorieGoal())
                 : BigDecimal.valueOf(2000.0);
@@ -45,14 +63,22 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
                 ? user.getFitnessGoal()
                 : "MAINTAIN";
 
-        // 2. Fetch consumed calories today
-        BigDecimal consumedKcal = mealServiceClient.getTodayCalories(cleanUser);
-        if (consumedKcal == null) consumedKcal = BigDecimal.ZERO;
+        // 2. Fetch consumed calories today (CQRS Redis Read Model first -> OpenFeign fallback)
+        BigDecimal consumedKcal = (readModelStore != null)
+                ? readModelStore.getTodayCalories(cleanUser, today).orElse(null)
+                : null;
+        if (consumedKcal == null) {
+            consumedKcal = mealServiceClient.getTodayCalories(cleanUser);
+            if (consumedKcal == null) consumedKcal = BigDecimal.ZERO;
+            if (readModelStore != null) {
+                readModelStore.saveTodayCalories(cleanUser, today.toString(), consumedKcal);
+            }
+        }
 
         BigDecimal remainingKcal = targetKcal.subtract(consumedKcal);
 
         // 3. Determine meal time slot
-        LocalTime now = LocalTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+        LocalTime now = LocalTime.now(vnZone);
         String mealType;
         String searchCategory;
         if (now.isBefore(LocalTime.of(10, 30)) && now.isAfter(LocalTime.of(4, 59))) {
@@ -72,10 +98,32 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
             searchCategory = "Snack";
         }
 
-        // 4. Fetch dishes from Nutrition Service
-        List<FoodItemDTO> dishes = nutritionServiceClient.getFoods(null);
+        // 4. Fetch dishes (CQRS Redis Read Model first -> OpenFeign fallback)
+        List<FoodItemDTO> dishes = (readModelStore != null)
+                ? readModelStore.getFoodCatalog().orElse(null)
+                : null;
         if (dishes == null || dishes.isEmpty()) {
-            dishes = nutritionServiceClient.getFoods(searchCategory);
+            dishes = nutritionServiceClient.getFoods(null);
+            if (dishes == null || dishes.isEmpty()) {
+                dishes = nutritionServiceClient.getFoods(searchCategory);
+            }
+            if (dishes != null && !dishes.isEmpty() && readModelStore != null) {
+                readModelStore.saveFoodCatalog(dishes);
+            }
+        }
+
+        // Anti-repeat: deprioritize dishes recently logged by the user when alternatives exist
+        List<FoodItemDTO> candidatePool = dishes;
+        if (dishes != null && dishes.size() > 1 && readModelStore != null) {
+            Set<String> recentCodes = new HashSet<>(readModelStore.getRecentFoodCodes(cleanUser));
+            if (!recentCodes.isEmpty()) {
+                List<FoodItemDTO> freshDishes = dishes.stream()
+                        .filter(d -> d.getFoodCode() == null || !recentCodes.contains(d.getFoodCode().trim().toUpperCase()))
+                        .collect(Collectors.toList());
+                if (!freshDishes.isEmpty()) {
+                    candidatePool = freshDishes;
+                }
+            }
         }
 
         // 5. Select recommended dish based on goal and remaining calories
@@ -89,23 +137,23 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
         }
 
         FoodItemDTO chosenDish = null;
-        if (dishes != null && !dishes.isEmpty()) {
+        if (candidatePool != null && !candidatePool.isEmpty()) {
             if ("LOSE_WEIGHT".equalsIgnoreCase(goal) || "SURPLUS".equals(status)) {
                 // Recommend lowest kcal per 100g
-                chosenDish = dishes.stream()
+                chosenDish = candidatePool.stream()
                         .min((a, b) -> Double.compare(
                                 a.getKcalPer100g() != null ? a.getKcalPer100g() : 0.0,
                                 b.getKcalPer100g() != null ? b.getKcalPer100g() : 0.0))
-                        .orElse(dishes.get(0));
+                        .orElse(candidatePool.get(0));
             } else if ("GAIN_MUSCLE".equalsIgnoreCase(goal)) {
                 // Recommend highest protein
-                chosenDish = dishes.stream()
+                chosenDish = candidatePool.stream()
                         .max((a, b) -> Double.compare(
                                 a.getProteinPer100g() != null ? a.getProteinPer100g() : 0.0,
                                 b.getProteinPer100g() != null ? b.getProteinPer100g() : 0.0))
-                        .orElse(dishes.get(0));
+                        .orElse(candidatePool.get(0));
             } else {
-                chosenDish = dishes.get(0);
+                chosenDish = candidatePool.get(0);
             }
         }
 

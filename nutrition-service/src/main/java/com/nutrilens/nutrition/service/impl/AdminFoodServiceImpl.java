@@ -1,5 +1,6 @@
 package com.nutrilens.nutrition.service.impl;
 
+import com.nutrilens.common.event.FoodCatalogChangedEvent;
 import com.nutrilens.common.exception.BadRequestException;
 import com.nutrilens.common.exception.EntityNotFoundException;
 import com.nutrilens.nutrition.dto.AdminFoodRequestDTO;
@@ -9,7 +10,9 @@ import com.nutrilens.nutrition.repository.FoodDensityRepository;
 import com.nutrilens.nutrition.service.AdminFoodService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,6 +25,9 @@ import java.math.RoundingMode;
 public class AdminFoodServiceImpl implements AdminFoodService {
 
     private final FoodDensityRepository foodDensityRepository;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Override
     @Transactional
@@ -53,6 +59,7 @@ public class AdminFoodServiceImpl implements AdminFoodService {
                 .build();
 
         FoodDensity saved = foodDensityRepository.save(food);
+        publishFoodCatalogChanged(saved, "CREATED");
         log.info("[ADMIN FOOD SERVICE] Created food code: {} (ID={})", saved.getFoodCode(), saved.getId());
         return mapToFoodItemResponse(saved);
     }
@@ -88,6 +95,7 @@ public class AdminFoodServiceImpl implements AdminFoodService {
         if (request.getIsHighlightedMore() != null) food.setIsHighlightedMore(request.getIsHighlightedMore());
 
         FoodDensity updated = foodDensityRepository.save(food);
+        publishFoodCatalogChanged(updated, "UPDATED");
         log.info("[ADMIN FOOD SERVICE] Updated food ID: {}", updated.getId());
         return mapToFoodItemResponse(updated);
     }
@@ -100,7 +108,20 @@ public class AdminFoodServiceImpl implements AdminFoodService {
                 .orElseThrow(() -> new EntityNotFoundException("Food density not found for ID: " + id));
         food.setIsActive(false);
         foodDensityRepository.save(food);
+        publishFoodCatalogChanged(food, "DELETED");
         log.info("[ADMIN FOOD SERVICE] Soft deleted food ID: {}", id);
+    }
+
+    private void publishFoodCatalogChanged(FoodDensity food, String action) {
+        if (eventPublisher == null || food == null) {
+            return;
+        }
+        eventPublisher.publishEvent(FoodCatalogChangedEvent.builder()
+                .foodId(food.getId())
+                .foodCode(food.getFoodCode())
+                .displayName(food.getDisplayName())
+                .action(action)
+                .build());
     }
 
     static FoodItemResponseDTO mapToFoodItemResponse(FoodDensity food) {
