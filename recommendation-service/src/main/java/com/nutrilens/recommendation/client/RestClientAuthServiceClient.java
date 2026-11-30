@@ -34,18 +34,4 @@ public class RestClientAuthServiceClient implements AuthServiceClient {
                 }
         );
     }
-
-    @Override
-    public UserSummaryDTO getUserSummaryById(Long id) {
-        return circuitBreakerFactory.create("auth-service").run(
-                () -> restClient.get()
-                        .uri("/api/v1/auth/internal/users/id/{id}", id)
-                        .retrieve()
-                        .body(UserSummaryDTO.class),
-                ex -> {
-                    log.warn("[REC RESTCLIENT] Fallback getUserSummaryById({}): {}", id, ex.getMessage());
-                    return null;
-                }
-        );
-    }
 }

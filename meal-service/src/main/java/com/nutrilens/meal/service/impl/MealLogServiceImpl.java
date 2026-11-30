@@ -233,7 +233,7 @@ public class MealLogServiceImpl implements MealLogService {
             targetUserId = 0L;
         }
 
-        // 2. Batch-fetch canonical food catalog entries (eliminates N+1 Feign calls)
+        // 2. Batch-fetch canonical food catalog entries (eliminates N+1 HTTP calls)
         Map<String, FoodItemDTO> foodCatalogByCode = fetchFoodCatalogBatch(request.getItems());
 
         LocalDateTime logTime = request.getLoggedAt() != null

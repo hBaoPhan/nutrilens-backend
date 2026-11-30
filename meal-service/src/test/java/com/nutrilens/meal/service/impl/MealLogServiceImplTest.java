@@ -74,7 +74,7 @@ class MealLogServiceImplTest {
         MealLogResponseDTO result = service.createMealLog(req);
 
         verify(nutritionServiceClient, times(1)).getFoodsByCodes(anyList());
-        verify(nutritionServiceClient, never()).getFoodByCode(anyString());
+        verifyNoMoreInteractions(nutritionServiceClient);
         assertEquals(0, new BigDecimal("155.00").compareTo(result.getTotalKcal()));
         assertEquals(0, new BigDecimal("13.00").compareTo(result.getTotalProteinG()));
         assertEquals("🥚", result.getItems().get(0).getEmoji());

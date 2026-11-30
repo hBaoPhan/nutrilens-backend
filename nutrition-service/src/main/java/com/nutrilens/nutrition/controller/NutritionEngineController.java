@@ -1,7 +1,6 @@
 package com.nutrilens.nutrition.controller;
 
 import com.nutrilens.common.dto.response.FoodItemDTO;
-import com.nutrilens.common.dto.response.NutritionResolutionDTO;
 import com.nutrilens.common.security.SecurityHeaderUtils;
 import com.nutrilens.nutrition.dto.*;
 import com.nutrilens.nutrition.service.NutritionEngineService;
@@ -51,7 +50,7 @@ public class NutritionEngineController {
     }
 
     // =========================================================================
-    // Internal Microservice Endpoints (Invoked via OpenFeign)
+    // Internal Microservice Endpoints (Invoked via RestClient / AI Service)
     // =========================================================================
     @Hidden
     @GetMapping("/internal/foods")
@@ -78,38 +77,5 @@ public class NutritionEngineController {
             @RequestHeader(value = SecurityHeaderUtils.HEADER_INTERNAL_TOKEN, required = false) String internalToken) {
         SecurityHeaderUtils.assertInternalToken(internalToken, internalServiceToken);
         return ResponseEntity.ok(nutritionEngineService.getActiveCounts());
-    }
-
-    @Hidden
-    @GetMapping("/internal/foods/{foodCode}")
-    public ResponseEntity<FoodItemDTO> getInternalFoodByCode(
-            @PathVariable String foodCode,
-            @RequestHeader(value = SecurityHeaderUtils.HEADER_INTERNAL_TOKEN, required = false) String internalToken) {
-        SecurityHeaderUtils.assertInternalToken(internalToken, internalServiceToken);
-        FoodItemDTO dto = nutritionEngineService.getFoodByCode(foodCode);
-        return ResponseEntity.ok(dto);
-    }
-
-    @Hidden
-    @GetMapping("/internal/foods/id/{id}")
-    public ResponseEntity<FoodItemDTO> getInternalFoodById(
-            @PathVariable Long id,
-            @RequestHeader(value = SecurityHeaderUtils.HEADER_INTERNAL_TOKEN, required = false) String internalToken) {
-        SecurityHeaderUtils.assertInternalToken(internalToken, internalServiceToken);
-        FoodItemDTO dto = nutritionEngineService.getFoodById(id);
-        return ResponseEntity.ok(dto);
-    }
-
-    @Hidden
-    @GetMapping("/internal/resolve")
-    public ResponseEntity<NutritionResolutionDTO> getInternalResolvedFood(
-            @RequestParam String foodCode,
-            @RequestParam(required = false, defaultValue = "150.0") Double volumeCm3,
-            @RequestParam(required = false, defaultValue = "1.0") Double portionRatio,
-            @RequestParam(required = false, defaultValue = "65.0") Double userWeightKg,
-            @RequestHeader(value = SecurityHeaderUtils.HEADER_INTERNAL_TOKEN, required = false) String internalToken) {
-        SecurityHeaderUtils.assertInternalToken(internalToken, internalServiceToken);
-        NutritionResolutionDTO dto = nutritionEngineService.resolveSingleFood(foodCode, volumeCm3, portionRatio, userWeightKg);
-        return ResponseEntity.ok(dto);
     }
 }

@@ -119,7 +119,7 @@ public class AuthController {
     }
 
     // =========================================================================
-    // Internal Microservice Endpoints (Invoked via OpenFeign / AI Service)
+    // Internal Microservice Endpoints (Invoked via RestClient / AI Service)
     // =========================================================================
     @Hidden
     @GetMapping("/internal/users/{username}")

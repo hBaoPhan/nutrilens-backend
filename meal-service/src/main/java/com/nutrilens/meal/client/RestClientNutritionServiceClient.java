@@ -1,7 +1,6 @@
 package com.nutrilens.meal.client;
 
 import com.nutrilens.common.dto.response.FoodItemDTO;
-import com.nutrilens.common.dto.response.NutritionResolutionDTO;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cloud.client.circuitbreaker.CircuitBreakerFactory;
 import org.springframework.cloud.client.loadbalancer.LoadBalanced;
@@ -34,20 +33,6 @@ public class RestClientNutritionServiceClient implements NutritionServiceClient 
     }
 
     @Override
-    public FoodItemDTO getFoodByCode(String foodCode) {
-        return circuitBreakerFactory.create("nutrition-service").run(
-                () -> restClient.get()
-                        .uri("/api/v1/nutrition/internal/foods/{foodCode}", foodCode)
-                        .retrieve()
-                        .body(FoodItemDTO.class),
-                ex -> {
-                    log.warn("[MEAL RESTCLIENT] Fallback getFoodByCode('{}'): {}", foodCode, ex.getMessage());
-                    return null;
-                }
-        );
-    }
-
-    @Override
     public List<FoodItemDTO> getFoodsByCodes(List<String> foodCodes) {
         return circuitBreakerFactory.create("nutrition-service").run(
                 () -> {
@@ -68,20 +53,6 @@ public class RestClientNutritionServiceClient implements NutritionServiceClient 
     }
 
     @Override
-    public FoodItemDTO getFoodById(Long id) {
-        return circuitBreakerFactory.create("nutrition-service").run(
-                () -> restClient.get()
-                        .uri("/api/v1/nutrition/internal/foods/id/{id}", id)
-                        .retrieve()
-                        .body(FoodItemDTO.class),
-                ex -> {
-                    log.warn("[MEAL RESTCLIENT] Fallback getFoodById({}): {}", id, ex.getMessage());
-                    return null;
-                }
-        );
-    }
-
-    @Override
     public Map<String, Long> getNutritionCounts() {
         return circuitBreakerFactory.create("nutrition-service").run(
                 () -> {
@@ -94,30 +65,6 @@ public class RestClientNutritionServiceClient implements NutritionServiceClient 
                 ex -> {
                     log.warn("[MEAL RESTCLIENT] Fallback getNutritionCounts(): {}", ex.getMessage());
                     return Collections.emptyMap();
-                }
-        );
-    }
-
-    @Override
-    public NutritionResolutionDTO resolveFood(
-            String foodCode,
-            Double volumeCm3,
-            Double portionRatio,
-            Double userWeightKg) {
-        return circuitBreakerFactory.create("nutrition-service").run(
-                () -> restClient.get()
-                        .uri(uriBuilder -> uriBuilder
-                                .path("/api/v1/nutrition/internal/resolve")
-                                .queryParam("foodCode", foodCode)
-                                .queryParam("volumeCm3", volumeCm3)
-                                .queryParam("portionRatio", portionRatio)
-                                .queryParam("userWeightKg", userWeightKg)
-                                .build())
-                        .retrieve()
-                        .body(NutritionResolutionDTO.class),
-                ex -> {
-                    log.warn("[MEAL RESTCLIENT] Fallback resolveFood('{}'): {}", foodCode, ex.getMessage());
-                    return null;
                 }
         );
     }

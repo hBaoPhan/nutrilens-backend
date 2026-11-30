@@ -31,7 +31,7 @@ public class AdminFoodServiceImpl implements AdminFoodService {
 
     @Override
     @Transactional
-    @CacheEvict(value = {"activeFoods", "activeFoodDTOs", "foodByCode"}, allEntries = true)
+    @CacheEvict(value = {"activeFoods", "activeFoodDTOs"}, allEntries = true)
     public FoodItemResponseDTO createFood(AdminFoodRequestDTO request) {
         String normalizedCode = request.getFoodCode().trim().toUpperCase();
         if (foodDensityRepository.existsByFoodCodeIgnoreCase(normalizedCode)) {
@@ -66,7 +66,7 @@ public class AdminFoodServiceImpl implements AdminFoodService {
 
     @Override
     @Transactional
-    @CacheEvict(value = {"activeFoods", "activeFoodDTOs", "foodByCode"}, allEntries = true)
+    @CacheEvict(value = {"activeFoods", "activeFoodDTOs"}, allEntries = true)
     public FoodItemResponseDTO updateFood(Long id, AdminFoodRequestDTO request) {
         FoodDensity food = foodDensityRepository.findById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Food density not found for ID: " + id));
@@ -102,7 +102,7 @@ public class AdminFoodServiceImpl implements AdminFoodService {
 
     @Override
     @Transactional
-    @CacheEvict(value = {"activeFoods", "activeFoodDTOs", "foodByCode"}, allEntries = true)
+    @CacheEvict(value = {"activeFoods", "activeFoodDTOs"}, allEntries = true)
     public void softDeleteFood(Long id) {
         FoodDensity food = foodDensityRepository.findById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Food density not found for ID: " + id));

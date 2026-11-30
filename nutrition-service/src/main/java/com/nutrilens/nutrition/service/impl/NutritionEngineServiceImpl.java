@@ -1,8 +1,6 @@
 package com.nutrilens.nutrition.service.impl;
 
 import com.nutrilens.common.dto.response.FoodItemDTO;
-import com.nutrilens.common.dto.response.MetBurnDTO;
-import com.nutrilens.common.dto.response.NutritionResolutionDTO;
 import com.nutrilens.common.exception.EntityNotFoundException;
 import com.nutrilens.nutrition.dto.*;
 import com.nutrilens.nutrition.entity.FoodDensity;
@@ -189,71 +187,6 @@ public class NutritionEngineServiceImpl implements NutritionEngineService {
                 "totalFoods", foodDensityRepository.countByIsActiveTrue(),
                 "totalTips", nutritionTipRepository.countByIsActiveTrue()
         );
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    @Cacheable(value = "foodByCode", key = "#foodCode == null ? '' : #foodCode.trim().toUpperCase()")
-    public FoodItemDTO getFoodByCode(String foodCode) {
-        FoodDensity food = foodDensityRepository.findByFoodCodeAndIsActiveTrue(foodCode)
-                .orElseThrow(() -> new EntityNotFoundException("Food code not found: " + foodCode));
-        return mapToFoodItemDTO(food);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public FoodItemDTO getFoodById(Long id) {
-        FoodDensity food = foodDensityRepository.findById(id)
-                .filter(FoodDensity::getIsActive)
-                .orElseThrow(() -> new EntityNotFoundException("Food ID not found: " + id));
-        return mapToFoodItemDTO(food);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public NutritionResolutionDTO resolveSingleFood(String foodCode, Double volumeCm3, Double portionRatio, Double userWeightKg) {
-        FoodDensity food = foodDensityRepository.findByFoodCodeAndIsActiveTrue(foodCode)
-                .orElseThrow(() -> new EntityNotFoundException("Food code not found: " + foodCode));
-
-        double vol = volumeCm3 != null ? volumeCm3 : 150.0;
-        double ratio = portionRatio != null ? portionRatio : 1.0;
-        double effVol = vol * ratio;
-        double density = food.getDensityGramsPerCm3() != null ? food.getDensityGramsPerCm3().doubleValue() : 1.0;
-        double weight = effVol * density;
-        double factor = weight / 100.0;
-
-        double kcal = (food.getKcalPer100g() != null ? food.getKcalPer100g().doubleValue() : 100.0) * factor;
-        double p = (food.getProteinPer100g() != null ? food.getProteinPer100g().doubleValue() : 5.0) * factor;
-        double c = (food.getCarbPer100g() != null ? food.getCarbPer100g().doubleValue() : 15.0) * factor;
-        double f = (food.getFatPer100g() != null ? food.getFatPer100g().doubleValue() : 2.0) * factor;
-
-        double userW = userWeightKg != null ? userWeightKg : 65.0;
-        double runBurnPerMin = (8.3 * 3.5 * userW) / 200.0;
-        double walkBurnPerMin = (3.8 * 3.5 * userW) / 200.0;
-        double cycleBurnPerMin = (6.0 * 3.5 * userW) / 200.0;
-
-        MetBurnDTO metBurn = MetBurnDTO.builder()
-                .runningMinutes(runBurnPerMin > 0 ? kcal / runBurnPerMin : 0.0)
-                .walkingMinutes(walkBurnPerMin > 0 ? kcal / walkBurnPerMin : 0.0)
-                .cyclingMinutes(cycleBurnPerMin > 0 ? kcal / cycleBurnPerMin : 0.0)
-                .caloriesBurnedPerMinute(runBurnPerMin)
-                .build();
-
-        return NutritionResolutionDTO.builder()
-                .foodCode(food.getFoodCode())
-                .foodName(food.getDisplayName())
-                .densityGPerCm3(density)
-                .rawVolumeCm3(vol)
-                .portionRatio(ratio)
-                .effectiveVolumeCm3(effVol)
-                .estimatedWeightG(weight)
-                .calculatedKcal(kcal)
-                .proteinG(p)
-                .carbG(c)
-                .fatG(f)
-                .confidenceScore(0.95)
-                .metBurn(metBurn)
-                .build();
     }
 
     private int computeExerciseDuration(BigDecimal calories, BigDecimal met, BigDecimal userWeightKg) {

@@ -46,7 +46,7 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
         LocalDate today = LocalDate.now(vnZone);
         log.info("[RECOMMENDATION SERVICE] Generating next meal recommendation for: {}", cleanUser);
 
-        // 1. Fetch user profile (CQRS Redis Read Model first -> OpenFeign fallback)
+        // 1. Fetch user profile (CQRS Redis Read Model first -> RestClient fallback)
         UserSummaryDTO user = (readModelStore != null)
                 ? readModelStore.getUserSummary(cleanUser).orElse(null)
                 : null;
@@ -63,7 +63,7 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
                 ? user.getFitnessGoal()
                 : "MAINTAIN";
 
-        // 2. Fetch consumed calories today (CQRS Redis Read Model first -> OpenFeign fallback)
+        // 2. Fetch consumed calories today (CQRS Redis Read Model first -> RestClient fallback)
         BigDecimal consumedKcal = (readModelStore != null)
                 ? readModelStore.getTodayCalories(cleanUser, today).orElse(null)
                 : null;
@@ -98,7 +98,7 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
             searchCategory = "Snack";
         }
 
-        // 4. Fetch dishes (CQRS Redis Read Model first -> OpenFeign fallback)
+        // 4. Fetch dishes (CQRS Redis Read Model first -> RestClient fallback)
         List<FoodItemDTO> dishes = (readModelStore != null)
                 ? readModelStore.getFoodCatalog().orElse(null)
                 : null;
