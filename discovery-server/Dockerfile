@@ -15,8 +15,8 @@ COPY recommendation-service/pom.xml recommendation-service/pom.xml
 
 COPY discovery-server/src discovery-server/src
 
-RUN --mount=type=cache,target=/root/.m2 \
-    mvn -B -pl discovery-server -am package -DskipTests
+RUN --mount=type=cache,target=/root/.m2,sharing=locked \
+    mvn -B -pl discovery-server -am package -Dmaven.test.skip=true
 
 # Stage 2: Minimal non-root JRE runtime
 FROM eclipse-temurin:21-jre-alpine

@@ -16,8 +16,8 @@ COPY recommendation-service/pom.xml recommendation-service/pom.xml
 COPY common-library/src common-library/src
 COPY nutrition-service/src nutrition-service/src
 
-RUN --mount=type=cache,target=/root/.m2 \
-    mvn -B -pl nutrition-service -am package -DskipTests
+RUN --mount=type=cache,target=/root/.m2,sharing=locked \
+    mvn -B -pl nutrition-service -am package -Dmaven.test.skip=true
 
 # Stage 2: Minimal non-root JRE runtime
 FROM eclipse-temurin:21-jre-alpine
