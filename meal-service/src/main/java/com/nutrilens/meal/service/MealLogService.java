@@ -21,4 +21,5 @@ public interface MealLogService {
     void deleteMealLog(Long id, String authenticatedUsername, String authenticatedRole);
     BigDecimal getTodayCalories(String username);
     AdminSystemStatsResponseDTO getAdminSystemStats();
+    AdminSystemStatsResponseDTO getAdminSystemStats(int days);
 }

@@ -19,6 +19,11 @@ public interface DailyWaterIntakeRepository extends JpaRepository<DailyWaterInta
     List<DailyWaterIntake> findByUsernameIgnoreCaseAndLogDateBetweenOrderByLogDateDesc(
             String username, LocalDate startDate, LocalDate endDate);
 
+    List<DailyWaterIntake> findByLogDate(LocalDate logDate);
+
+    @Query("SELECT DISTINCT LOWER(w.username) FROM DailyWaterIntake w WHERE w.logDate >= :sinceDate AND w.amountMl > 0")
+    List<String> findActiveWaterUsernamesSince(@Param("sinceDate") LocalDate sinceDate);
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(value = """
             INSERT INTO daily_water_intake (user_id, username, log_date, amount_ml, goal_ml, version)

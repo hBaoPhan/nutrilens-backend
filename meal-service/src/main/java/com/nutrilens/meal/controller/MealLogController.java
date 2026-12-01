@@ -152,8 +152,12 @@ public class MealLogController {
 
     @GetMapping("/api/v1/admin/stats")
     public ResponseEntity<AdminSystemStatsResponseDTO> getAdminStats(
+            @RequestParam(required = false) Integer days,
             @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_ROLE, required = false) String gatewayRole) {
         SecurityHeaderUtils.requireRole(gatewayRole, SecurityHeaderUtils.ROLE_ADMIN);
-        return ResponseEntity.ok(mealLogService.getAdminSystemStats());
+        AdminSystemStatsResponseDTO stats = (days != null)
+                ? mealLogService.getAdminSystemStats(days)
+                : mealLogService.getAdminSystemStats();
+        return ResponseEntity.ok(stats);
     }
 }

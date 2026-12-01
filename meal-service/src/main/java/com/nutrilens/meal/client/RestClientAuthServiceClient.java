@@ -1,5 +1,6 @@
 package com.nutrilens.meal.client;
 
+import com.nutrilens.common.dto.response.UserAnalyticsSummaryDTO;
 import com.nutrilens.common.dto.response.UserSummaryDTO;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cloud.client.circuitbreaker.CircuitBreakerFactory;
@@ -59,6 +60,20 @@ public class RestClientAuthServiceClient implements AuthServiceClient {
                 ex -> {
                     log.warn("[MEAL RESTCLIENT] Fallback countActiveUsers(): {}", ex.getMessage());
                     return -1L;
+                }
+        );
+    }
+
+    @Override
+    public UserAnalyticsSummaryDTO getUserAnalyticsSummary(int days) {
+        return circuitBreakerFactory.create("auth-service").run(
+                () -> restClient.get()
+                        .uri("/api/v1/auth/internal/users/stats?days={days}", days)
+                        .retrieve()
+                        .body(UserAnalyticsSummaryDTO.class),
+                ex -> {
+                    log.warn("[MEAL RESTCLIENT] Fallback getUserAnalyticsSummary({}): {}", days, ex.getMessage());
+                    return null;
                 }
         );
     }

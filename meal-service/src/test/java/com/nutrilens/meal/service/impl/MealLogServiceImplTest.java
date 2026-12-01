@@ -1,9 +1,12 @@
 package com.nutrilens.meal.service.impl;
 
 import com.nutrilens.common.dto.response.FoodItemDTO;
+import com.nutrilens.common.dto.response.LabelCountDTO;
+import com.nutrilens.common.dto.response.UserAnalyticsSummaryDTO;
 import com.nutrilens.common.dto.response.UserSummaryDTO;
 import com.nutrilens.meal.client.AuthServiceClient;
 import com.nutrilens.meal.client.NutritionServiceClient;
+import com.nutrilens.meal.dto.AdminSystemStatsResponseDTO;
 import com.nutrilens.meal.dto.CreateMealItemRequestDTO;
 import com.nutrilens.meal.dto.CreateMealLogRequestDTO;
 import com.nutrilens.meal.dto.MealLogResponseDTO;
@@ -17,7 +20,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
@@ -92,5 +97,56 @@ class MealLogServiceImplTest {
 
         assertEquals(0, BigDecimal.ZERO.compareTo(total));
         verify(mealLogRepository, times(1)).sumTotalKcalByUsernameAndDateRange(eq("admin"), any(), any());
+    }
+
+    @Test
+    void getAdminSystemStats_aggregatesMultiServiceAnalyticsAndTrends() {
+        when(mealLogRepository.count()).thenReturn(15L);
+        when(mealLogRepository.countByLoggedAtGreaterThanEqual(any())).thenReturn(4L);
+        when(mealLogRepository.findAverageTotalKcal()).thenReturn(new BigDecimal("540.25"));
+        when(mealLogRepository.findDistinctActiveUsernamesSince(any())).thenReturn(List.of("baophan", "admin"));
+        when(mealLogRepository.countByMealType()).thenReturn(List.of(
+                new Object[]{"LUNCH", 9L},
+                new Object[]{"DINNER", 6L}
+        ));
+        when(mealLogRepository.findAverageMacros()).thenReturn(List.<Object[]>of(
+                new Object[]{28.5, 62.0, 18.2}
+        ));
+        when(mealLogRepository.findByLoggedAtGreaterThanEqual(any())).thenReturn(List.of(
+                MealLog.builder().loggedAt(LocalDateTime.now()).totalKcal(new BigDecimal("600.0")).build()
+        ));
+
+        when(mealItemRepository.findAverageConfidenceScore()).thenReturn(0.912);
+        when(mealItemRepository.countByConfidenceScoreLessThan(any())).thenReturn(2L);
+        when(mealItemRepository.findTopScannedFoods(any())).thenReturn(List.<Object[]>of(
+                new Object[]{"VIET_PHO_BO", "Phở Bò", 8L, 480.0, 520.0}
+        ));
+
+        when(authServiceClient.getUserAnalyticsSummary(7)).thenReturn(UserAnalyticsSummaryDTO.builder()
+                .totalUsers(10L)
+                .activeUsers(9L)
+                .lockedUsers(1L)
+                .newUsersLast7Days(3L)
+                .fitnessGoalDistribution(Map.of("LOSE_WEIGHT", 5L, "MAINTAIN", 5L))
+                .topHealthConditions(List.of(LabelCountDTO.builder().label("Tiểu đường").count(2L).build()))
+                .topAllergies(List.of(LabelCountDTO.builder().label("Hải sản").count(3L).build()))
+                .dailyRegistrations(Map.of())
+                .build());
+        when(nutritionServiceClient.getNutritionCounts()).thenReturn(Map.of("totalFoods", 40L, "totalTips", 12L));
+
+        AdminSystemStatsResponseDTO stats = service.getAdminSystemStats(7);
+
+        assertEquals(10L, stats.getTotalUsers());
+        assertEquals(9L, stats.getActiveUsersCount());
+        assertEquals(1L, stats.getLockedUsersCount());
+        assertEquals(40L, stats.getTotalFoods());
+        assertEquals(15L, stats.getTotalMealLogs());
+        assertEquals(4L, stats.getTodayMealLogs());
+        assertEquals(new BigDecimal("91.2"), stats.getAverageAiConfidence());
+        assertEquals(2L, stats.getLowConfidenceItemsCount());
+        assertEquals(7, stats.getDailyActivityTrend().size());
+        assertEquals(1, stats.getTopScannedFoods().size());
+        assertEquals("VIET_PHO_BO", stats.getTopScannedFoods().get(0).getFoodCode());
+        assertEquals("UP", stats.getSpringBootStatus());
     }
 }

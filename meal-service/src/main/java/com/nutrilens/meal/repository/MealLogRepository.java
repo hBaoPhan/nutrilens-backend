@@ -78,4 +78,17 @@ public interface MealLogRepository extends JpaRepository<MealLog, Long> {
 
     @Query("SELECT COALESCE(AVG(m.totalKcal), 0) FROM MealLog m")
     BigDecimal findAverageTotalKcal();
+
+    long countByLoggedAtGreaterThanEqual(LocalDateTime startDate);
+
+    List<MealLog> findByLoggedAtGreaterThanEqual(LocalDateTime startDate);
+
+    @Query("SELECT DISTINCT LOWER(m.username) FROM MealLog m WHERE m.loggedAt >= :since")
+    List<String> findDistinctActiveUsernamesSince(@Param("since") LocalDateTime since);
+
+    @Query("SELECT UPPER(m.mealType), COUNT(m) FROM MealLog m GROUP BY UPPER(m.mealType)")
+    List<Object[]> countByMealType();
+
+    @Query("SELECT COALESCE(AVG(m.totalProteinG), 0), COALESCE(AVG(m.totalCarbG), 0), COALESCE(AVG(m.totalFatG), 0) FROM MealLog m")
+    List<Object[]> findAverageMacros();
 }

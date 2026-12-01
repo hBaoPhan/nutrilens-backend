@@ -1,6 +1,8 @@
 package com.nutrilens.meal.service.impl;
 
 import com.nutrilens.common.dto.response.FoodItemDTO;
+import com.nutrilens.common.dto.response.LabelCountDTO;
+import com.nutrilens.common.dto.response.UserAnalyticsSummaryDTO;
 import com.nutrilens.common.dto.response.UserSummaryDTO;
 import com.nutrilens.common.event.MealLoggedEvent;
 import com.nutrilens.common.exception.EntityNotFoundException;
@@ -14,8 +16,12 @@ import com.nutrilens.meal.dto.CreateMealLogRequestDTO;
 import com.nutrilens.meal.dto.MealItemResponseDTO;
 import com.nutrilens.meal.dto.MealLogResponseDTO;
 import com.nutrilens.meal.dto.UpdateMealLogRequestDTO;
+import com.nutrilens.meal.entity.DailyWaterIntake;
 import com.nutrilens.meal.entity.MealItem;
 import com.nutrilens.meal.entity.MealLog;
+import com.nutrilens.meal.repository.ChatConversationRepository;
+import com.nutrilens.meal.repository.ChatMessageRepository;
+import com.nutrilens.meal.repository.DailyWaterIntakeRepository;
 import com.nutrilens.meal.repository.MealItemRepository;
 import com.nutrilens.meal.repository.MealLogRepository;
 import com.nutrilens.meal.service.MealLogService;
@@ -24,6 +30,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,9 +44,12 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -54,6 +64,15 @@ public class MealLogServiceImpl implements MealLogService {
 
     @Autowired(required = false)
     private ApplicationEventPublisher eventPublisher;
+
+    @Autowired(required = false)
+    private DailyWaterIntakeRepository dailyWaterIntakeRepository;
+
+    @Autowired(required = false)
+    private ChatConversationRepository chatConversationRepository;
+
+    @Autowired(required = false)
+    private ChatMessageRepository chatMessageRepository;
 
     private static final BigDecimal RUNNING_MET = BigDecimal.valueOf(8.3);
     private static final BigDecimal WALKING_MET = BigDecimal.valueOf(3.8);
@@ -400,24 +419,65 @@ public class MealLogServiceImpl implements MealLogService {
     @Override
     @Transactional(readOnly = true)
     public AdminSystemStatsResponseDTO getAdminSystemStats() {
+        return getAdminSystemStats(7);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AdminSystemStatsResponseDTO getAdminSystemStats(int days) {
+        int safeDays = Math.min(90, Math.max(1, days));
+        ZoneId vnZone = ZoneId.of("Asia/Ho_Chi_Minh");
+        LocalDate today = LocalDate.now(vnZone);
+        LocalDate startDate = today.minusDays(safeDays - 1L);
+        LocalDateTime todayStart = today.atStartOfDay();
+        LocalDateTime sevenDaysStart = today.minusDays(6L).atStartOfDay();
+        LocalDateTime windowStart = startDate.atStartOfDay();
+
         long totalLogs = mealLogRepository.count();
+        long todayLogs = mealLogRepository.countByLoggedAtGreaterThanEqual(todayStart);
         BigDecimal avgRaw = mealLogRepository.findAverageTotalKcal();
         BigDecimal avgKcal = avgRaw != null
                 ? avgRaw.setScale(1, RoundingMode.HALF_UP)
                 : BigDecimal.ZERO;
 
+        // 1. Auth service user analytics (with graceful fallback)
         long totalUsers = 0L;
+        long activeUsersCount = 0L;
+        long lockedUsersCount = 0L;
+        long newUsersLast7Days = 0L;
+        Map<String, Long> roleDistribution = new LinkedHashMap<>();
+        Map<String, Long> fitnessGoalDistribution = new LinkedHashMap<>();
+        List<LabelCountDTO> topHealthConditions = Collections.emptyList();
+        List<LabelCountDTO> topAllergies = Collections.emptyList();
+        Map<String, Long> dailyRegistrations = Collections.emptyMap();
         boolean authUp = false;
+
         try {
-            Long userCount = authServiceClient.countActiveUsers();
-            if (userCount != null && userCount >= 0) {
-                totalUsers = userCount;
+            UserAnalyticsSummaryDTO userStats = authServiceClient.getUserAnalyticsSummary(safeDays);
+            if (userStats != null) {
+                totalUsers = userStats.getTotalUsers();
+                activeUsersCount = userStats.getActiveUsers();
+                lockedUsersCount = userStats.getLockedUsers();
+                newUsersLast7Days = userStats.getNewUsersLast7Days();
+                if (userStats.getRoleDistribution() != null) roleDistribution = userStats.getRoleDistribution();
+                if (userStats.getFitnessGoalDistribution() != null) fitnessGoalDistribution = userStats.getFitnessGoalDistribution();
+                if (userStats.getTopHealthConditions() != null) topHealthConditions = userStats.getTopHealthConditions();
+                if (userStats.getTopAllergies() != null) topAllergies = userStats.getTopAllergies();
+                if (userStats.getDailyRegistrations() != null) dailyRegistrations = userStats.getDailyRegistrations();
                 authUp = true;
+            } else {
+                Long userCount = authServiceClient.countActiveUsers();
+                if (userCount != null && userCount >= 0) {
+                    totalUsers = userCount;
+                    activeUsersCount = userCount;
+                    authUp = true;
+                }
             }
         } catch (Exception ex) {
-            log.warn("[MEAL SERVICE] Could not retrieve active user count: {}", ex.getMessage());
+            log.warn("[MEAL SERVICE] Could not retrieve user analytics summary: {}", ex.getMessage());
         }
 
+        // 2. Nutrition service counts
         long totalFoods = 0L;
         long totalTips = 0L;
         boolean nutritionUp = false;
@@ -432,6 +492,126 @@ public class MealLogServiceImpl implements MealLogService {
             log.warn("[MEAL SERVICE] Could not retrieve nutrition counts: {}", ex.getMessage());
         }
 
+        // 3. DAU / WAU combining meal logs and water logs
+        Set<String> dauUsers = new HashSet<>();
+        Set<String> wauUsers = new HashSet<>();
+        List<String> mealDau = mealLogRepository.findDistinctActiveUsernamesSince(todayStart);
+        if (mealDau != null) dauUsers.addAll(mealDau);
+        List<String> mealWau = mealLogRepository.findDistinctActiveUsernamesSince(sevenDaysStart);
+        if (mealWau != null) wauUsers.addAll(mealWau);
+
+        BigDecimal waterGoalCompletionRate = BigDecimal.ZERO;
+        if (dailyWaterIntakeRepository != null) {
+            List<String> waterDau = dailyWaterIntakeRepository.findActiveWaterUsernamesSince(today);
+            if (waterDau != null) dauUsers.addAll(waterDau);
+            List<String> waterWau = dailyWaterIntakeRepository.findActiveWaterUsernamesSince(today.minusDays(6L));
+            if (waterWau != null) wauUsers.addAll(waterWau);
+
+            List<DailyWaterIntake> todayWater = dailyWaterIntakeRepository.findByLogDate(today);
+            if (todayWater != null && !todayWater.isEmpty()) {
+                long metGoal = todayWater.stream()
+                        .filter(w -> w.getAmountMl() != null && w.getGoalMl() != null && w.getGoalMl() > 0 && w.getAmountMl() >= w.getGoalMl())
+                        .count();
+                waterGoalCompletionRate = BigDecimal.valueOf(metGoal * 100.0 / todayWater.size())
+                        .setScale(1, RoundingMode.HALF_UP);
+            }
+        }
+
+        // 4. AI Confidence & Top Scanned Foods
+        Double avgConfRaw = mealItemRepository.findAverageConfidenceScore();
+        BigDecimal avgAiConfidence = avgConfRaw != null
+                ? BigDecimal.valueOf(avgConfRaw * 100.0).setScale(1, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO;
+        long lowConfidenceCount = mealItemRepository.countByConfidenceScoreLessThan(new BigDecimal("0.700"));
+
+        List<AdminSystemStatsResponseDTO.TopFoodStatDTO> topFoods = new ArrayList<>();
+        List<Object[]> rawTopFoods = mealItemRepository.findTopScannedFoods(PageRequest.of(0, 8));
+        if (rawTopFoods != null) {
+            for (Object[] row : rawTopFoods) {
+                topFoods.add(AdminSystemStatsResponseDTO.TopFoodStatDTO.builder()
+                        .foodCode(row[0] != null ? String.valueOf(row[0]) : "UNKNOWN")
+                        .foodName(row[1] != null ? String.valueOf(row[1]) : "Món ăn")
+                        .scanCount(row[2] instanceof Number n ? n.longValue() : 0L)
+                        .avgKcal(toScaledDecimal(row[3], 1))
+                        .avgWeightG(toScaledDecimal(row[4], 1))
+                        .build());
+            }
+        }
+
+        // 5. Meal Type Distribution & Macro Averages
+        Map<String, Long> mealTypeDist = new LinkedHashMap<>();
+        mealTypeDist.put("BREAKFAST", 0L);
+        mealTypeDist.put("LUNCH", 0L);
+        mealTypeDist.put("DINNER", 0L);
+        mealTypeDist.put("SNACK", 0L);
+        List<Object[]> rawMealTypes = mealLogRepository.countByMealType();
+        if (rawMealTypes != null) {
+            for (Object[] row : rawMealTypes) {
+                if (row[0] != null && row[1] instanceof Number n) {
+                    mealTypeDist.put(String.valueOf(row[0]).toUpperCase(), n.longValue());
+                }
+            }
+        }
+
+        AdminSystemStatsResponseDTO.MacroAverageDTO macroAvg = AdminSystemStatsResponseDTO.MacroAverageDTO.builder()
+                .proteinG(BigDecimal.ZERO)
+                .carbG(BigDecimal.ZERO)
+                .fatG(BigDecimal.ZERO)
+                .build();
+        List<Object[]> rawMacros = mealLogRepository.findAverageMacros();
+        if (rawMacros != null && !rawMacros.isEmpty() && rawMacros.get(0) != null) {
+            Object[] row = rawMacros.get(0);
+            macroAvg = AdminSystemStatsResponseDTO.MacroAverageDTO.builder()
+                    .proteinG(toScaledDecimal(row[0], 1))
+                    .carbG(toScaledDecimal(row[1], 1))
+                    .fatG(toScaledDecimal(row[2], 1))
+                    .build();
+        }
+
+        // 6. Daily Activity Trend
+        List<MealLog> windowLogs = mealLogRepository.findByLoggedAtGreaterThanEqual(windowStart);
+        Map<String, List<MealLog>> logsByDate = new HashMap<>();
+        if (windowLogs != null) {
+            for (MealLog m : windowLogs) {
+                if (m.getLoggedAt() != null) {
+                    String key = m.getLoggedAt().toLocalDate().toString();
+                    logsByDate.computeIfAbsent(key, k -> new ArrayList<>()).add(m);
+                }
+            }
+        }
+
+        List<AdminSystemStatsResponseDTO.DailyTrendPointDTO> dailyTrend = new ArrayList<>();
+        for (int i = 0; i < safeDays; i++) {
+            String dateKey = startDate.plusDays(i).toString();
+            List<MealLog> dayLogs = logsByDate.getOrDefault(dateKey, Collections.emptyList());
+            BigDecimal dayAvgKcal = BigDecimal.ZERO;
+            if (!dayLogs.isEmpty()) {
+                BigDecimal sum = dayLogs.stream()
+                        .map(m -> m.getTotalKcal() != null ? m.getTotalKcal() : BigDecimal.ZERO)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+                dayAvgKcal = sum.divide(BigDecimal.valueOf(dayLogs.size()), 1, RoundingMode.HALF_UP);
+            }
+            dailyTrend.add(AdminSystemStatsResponseDTO.DailyTrendPointDTO.builder()
+                    .date(dateKey)
+                    .mealScans(dayLogs.size())
+                    .newUsers(dailyRegistrations.getOrDefault(dateKey, 0L))
+                    .avgKcal(dayAvgKcal)
+                    .build());
+        }
+
+        // 7. Chat stats
+        long totalChatConversations = chatConversationRepository != null ? chatConversationRepository.count() : 0L;
+        long totalChatMessages = chatMessageRepository != null ? chatMessageRepository.count() : 0L;
+
+        // 8. Microservices Health Map
+        Map<String, String> serviceHealth = new LinkedHashMap<>();
+        serviceHealth.put("apiGateway", "UP");
+        serviceHealth.put("authService", authUp ? "UP" : "DEGRADED");
+        serviceHealth.put("nutritionService", nutritionUp ? "UP" : "DEGRADED");
+        serviceHealth.put("mealService", "UP");
+        serviceHealth.put("aiService", "UP");
+        serviceHealth.put("database", "UP");
+
         return AdminSystemStatsResponseDTO.builder()
                 .totalFoods(totalFoods)
                 .totalMealLogs(totalLogs)
@@ -441,7 +621,34 @@ public class MealLogServiceImpl implements MealLogService {
                 .springBootStatus((authUp && nutritionUp) ? "UP" : "DEGRADED")
                 .aiServiceStatus("UP")
                 .databaseStatus("UP")
+                .activeUsersCount(activeUsersCount)
+                .lockedUsersCount(lockedUsersCount)
+                .newUsersLast7Days(newUsersLast7Days)
+                .dauCount(dauUsers.size())
+                .wauCount(wauUsers.size())
+                .todayMealLogs(todayLogs)
+                .averageAiConfidence(avgAiConfidence)
+                .lowConfidenceItemsCount(lowConfidenceCount)
+                .waterGoalCompletionRate(waterGoalCompletionRate)
+                .totalChatConversations(totalChatConversations)
+                .totalChatMessages(totalChatMessages)
+                .dailyActivityTrend(dailyTrend)
+                .topScannedFoods(topFoods)
+                .mealTypeDistribution(mealTypeDist)
+                .fitnessGoalDistribution(fitnessGoalDistribution)
+                .roleDistribution(roleDistribution)
+                .macroAverageBreakdown(macroAvg)
+                .topHealthConditions(topHealthConditions)
+                .topAllergies(topAllergies)
+                .serviceHealth(serviceHealth)
                 .build();
+    }
+
+    private BigDecimal toScaledDecimal(Object raw, int scale) {
+        if (raw == null) return BigDecimal.ZERO;
+        if (raw instanceof BigDecimal bd) return bd.setScale(scale, RoundingMode.HALF_UP);
+        if (raw instanceof Number n) return BigDecimal.valueOf(n.doubleValue()).setScale(scale, RoundingMode.HALF_UP);
+        return BigDecimal.ZERO;
     }
 
     private Map<String, FoodItemDTO> fetchFoodCatalogBatch(List<CreateMealItemRequestDTO> items) {
