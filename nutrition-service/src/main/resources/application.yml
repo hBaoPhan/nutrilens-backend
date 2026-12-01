@@ -4,6 +4,9 @@ server:
 spring:
   application:
     name: nutrition-service
+  threads:
+    virtual:
+      enabled: true
   datasource:
     url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3308}/nutrilens_nutrition_db?createDatabaseIfNotExist=true&useSSL=false&serverTimezone=Asia/Ho_Chi_Minh&allowPublicKeyRetrieval=true&useUnicode=true&characterEncoding=UTF-8
     username: ${DB_USER:root}

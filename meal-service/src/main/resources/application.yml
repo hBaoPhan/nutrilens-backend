@@ -4,6 +4,9 @@ server:
 spring:
   application:
     name: meal-service
+  threads:
+    virtual:
+      enabled: true
   cloud:
     loadbalancer:
       cache:
