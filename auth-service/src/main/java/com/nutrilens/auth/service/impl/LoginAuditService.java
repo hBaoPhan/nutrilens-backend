@@ -20,7 +20,6 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -33,8 +32,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @Slf4j
 public class LoginAuditService {
-
-    private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
     private final LoginAuditLogRepository loginAuditLogRepository;
     private final RefreshTokenRepository refreshTokenRepository;
@@ -64,7 +61,7 @@ public class LoginAuditService {
                 .platform(safeMeta.getPlatform())
                 .userAgent(safeMeta.getUserAgent())
                 .failureReason(safeReason)
-                .loggedAt(LocalDateTime.now(VN_ZONE))
+                .loggedAt(LocalDateTime.now())
                 .build();
 
         loginAuditLogRepository.save(entry);
