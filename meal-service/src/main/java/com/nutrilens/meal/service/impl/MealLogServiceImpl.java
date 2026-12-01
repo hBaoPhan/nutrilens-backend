@@ -90,7 +90,8 @@ public class MealLogServiceImpl implements MealLogService {
             logs = mealLogRepository.findAllByOrderByLoggedAtDesc();
         }
         Map<String, FoodItemDTO> foodMetadata = fetchFoodCatalogForLogs(logs);
-        return logs.stream().map(l -> mapToDTO(l, foodMetadata)).collect(Collectors.toList());
+        Map<String, String> userFullNames = resolveUserFullNames(logs);
+        return logs.stream().map(l -> mapToDTO(l, foodMetadata, userFullNames)).collect(Collectors.toList());
     }
 
     @Override
@@ -105,7 +106,8 @@ public class MealLogServiceImpl implements MealLogService {
             logs = mealLogRepository.findAllByOrderByLoggedAtDesc(pageable);
         }
         Map<String, FoodItemDTO> foodMetadata = fetchFoodCatalogForLogs(logs.getContent());
-        return logs.map(l -> mapToDTO(l, foodMetadata));
+        Map<String, String> userFullNames = resolveUserFullNames(logs.getContent());
+        return logs.map(l -> mapToDTO(l, foodMetadata, userFullNames));
     }
 
     @Override
@@ -117,7 +119,8 @@ public class MealLogServiceImpl implements MealLogService {
 
         List<MealLog> logs = mealLogRepository.findFiltered(cleanUsername, range.start, range.end, cleanMealType);
         Map<String, FoodItemDTO> foodMetadata = fetchFoodCatalogForLogs(logs);
-        return logs.stream().map(l -> mapToDTO(l, foodMetadata)).collect(Collectors.toList());
+        Map<String, String> userFullNames = resolveUserFullNames(logs);
+        return logs.stream().map(l -> mapToDTO(l, foodMetadata, userFullNames)).collect(Collectors.toList());
     }
 
     @Override
@@ -129,7 +132,8 @@ public class MealLogServiceImpl implements MealLogService {
 
         Page<MealLog> logs = mealLogRepository.findFiltered(cleanUsername, range.start, range.end, cleanMealType, pageable);
         Map<String, FoodItemDTO> foodMetadata = fetchFoodCatalogForLogs(logs.getContent());
-        return logs.map(l -> mapToDTO(l, foodMetadata));
+        Map<String, String> userFullNames = resolveUserFullNames(logs.getContent());
+        return logs.map(l -> mapToDTO(l, foodMetadata, userFullNames));
     }
 
     @Override
@@ -138,7 +142,8 @@ public class MealLogServiceImpl implements MealLogService {
         MealLog mealLog = mealLogRepository.findWithItemsById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Meal log not found with ID: " + id));
         Map<String, FoodItemDTO> foodMetadata = fetchFoodCatalogForLogs(List.of(mealLog));
-        return mapToDTO(mealLog, foodMetadata);
+        Map<String, String> userFullNames = resolveUserFullNames(List.of(mealLog));
+        return mapToDTO(mealLog, foodMetadata, userFullNames);
     }
 
     @Override
@@ -205,7 +210,7 @@ public class MealLogServiceImpl implements MealLogService {
         MealLog updated = mealLogRepository.save(mealLog);
         publishMealLoggedEvent(updated, "UPDATED");
         log.info("[MEAL SERVICE] Updated meal log ID={} by user={}", id, authenticatedUsername);
-        return mapToDTO(updated, fetchFoodCatalogForLogs(List.of(updated)));
+        return mapToDTO(updated, fetchFoodCatalogForLogs(List.of(updated)), resolveUserFullNames(List.of(updated)));
     }
 
     @Override
@@ -228,17 +233,24 @@ public class MealLogServiceImpl implements MealLogService {
         // 1. Resolve user profile via AuthServiceClient
         String targetUsername = request.getUsername();
         Long targetUserId = request.getUserId();
+        String targetFullName = null;
 
         try {
             if (targetUsername != null && !targetUsername.isBlank()) {
                 UserSummaryDTO userSummary = authServiceClient.getUserSummary(targetUsername);
-                if (userSummary != null && userSummary.getId() != null) {
-                    targetUserId = userSummary.getId();
+                if (userSummary != null) {
+                    if (userSummary.getId() != null) targetUserId = userSummary.getId();
+                    if (userSummary.getFullName() != null && !userSummary.getFullName().isBlank()) {
+                        targetFullName = userSummary.getFullName().trim();
+                    }
                 }
             } else if (targetUserId != null) {
                 UserSummaryDTO userSummary = authServiceClient.getUserSummaryById(targetUserId);
-                if (userSummary != null && userSummary.getUsername() != null) {
-                    targetUsername = userSummary.getUsername();
+                if (userSummary != null) {
+                    if (userSummary.getUsername() != null) targetUsername = userSummary.getUsername();
+                    if (userSummary.getFullName() != null && !userSummary.getFullName().isBlank()) {
+                        targetFullName = userSummary.getFullName().trim();
+                    }
                 }
             }
         } catch (Exception e) {
@@ -371,7 +383,10 @@ public class MealLogServiceImpl implements MealLogService {
         }
 
         publishMealLoggedEvent(savedLog, "CREATED");
-        return mapToDTO(savedLog, foodCatalogByCode);
+        Map<String, String> userFullNames = (targetFullName != null && !targetFullName.isBlank())
+                ? Map.of(savedLog.getUsername().trim().toLowerCase(), targetFullName)
+                : Collections.emptyMap();
+        return mapToDTO(savedLog, foodCatalogByCode, userFullNames);
     }
 
     private void publishMealLoggedEvent(MealLog mealLog, String action) {
@@ -718,7 +733,42 @@ public class MealLogServiceImpl implements MealLogService {
 
     private record DateRange(LocalDateTime start, LocalDateTime end) {}
 
+    private Map<String, String> resolveUserFullNames(List<MealLog> logs) {
+        if (logs == null || logs.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Set<String> distinctUsernames = logs.stream()
+                .filter(Objects::nonNull)
+                .map(MealLog::getUsername)
+                .filter(u -> u != null && !u.isBlank())
+                .map(String::trim)
+                .collect(Collectors.toSet());
+
+        Map<String, String> fullNames = new HashMap<>();
+        for (String uname : distinctUsernames) {
+            try {
+                UserSummaryDTO summary = authServiceClient.getUserSummary(uname);
+                if (summary != null && summary.getFullName() != null && !summary.getFullName().isBlank()) {
+                    fullNames.put(uname.toLowerCase(), summary.getFullName().trim());
+                } else {
+                    fullNames.put(uname.toLowerCase(), uname);
+                }
+            } catch (Exception ex) {
+                log.debug("[MEAL SERVICE] Could not resolve fullName for '{}': {}", uname, ex.getMessage());
+                fullNames.put(uname.toLowerCase(), uname);
+            }
+        }
+        return fullNames;
+    }
+
     private MealLogResponseDTO mapToDTO(MealLog logEntity, Map<String, FoodItemDTO> foodMetadata) {
+        return mapToDTO(logEntity, foodMetadata, Collections.emptyMap());
+    }
+
+    private MealLogResponseDTO mapToDTO(
+            MealLog logEntity,
+            Map<String, FoodItemDTO> foodMetadata,
+            Map<String, String> userFullNames) {
         BigDecimal userWeight = BigDecimal.valueOf(65.0);
         int runMins = computeBurnMinutes(logEntity.getTotalKcal(), RUNNING_MET, userWeight);
         int walkMins = computeBurnMinutes(logEntity.getTotalKcal(), WALKING_MET, userWeight);
@@ -764,11 +814,16 @@ public class MealLogServiceImpl implements MealLogService {
                         .collect(Collectors.joining(", "))
                 : "Bữa ăn dinh dưỡng";
 
+        String rawUsername = logEntity.getUsername() != null ? logEntity.getUsername().trim() : "";
+        String resolvedFullName = (userFullNames != null && !rawUsername.isEmpty())
+                ? userFullNames.getOrDefault(rawUsername.toLowerCase(), rawUsername)
+                : rawUsername;
+
         return MealLogResponseDTO.builder()
                 .id(logEntity.getId())
                 .userId(logEntity.getUserId())
                 .username(logEntity.getUsername())
-                .userFullName(logEntity.getUsername())
+                .userFullName(resolvedFullName)
                 .mealType(logEntity.getMealType())
                 .foodName(derivedFoodName)
                 .loggedAt(logEntity.getLoggedAt())
