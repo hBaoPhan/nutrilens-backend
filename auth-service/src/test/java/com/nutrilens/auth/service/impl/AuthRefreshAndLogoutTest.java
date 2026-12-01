@@ -1,6 +1,7 @@
 package com.nutrilens.auth.service.impl;
 
 import com.nutrilens.auth.dto.AuthResponseDTO;
+import com.nutrilens.auth.dto.ChangePasswordRequestDTO;
 import com.nutrilens.auth.dto.ClientRequestMetadata;
 import com.nutrilens.auth.dto.LoginRequestDTO;
 import com.nutrilens.auth.dto.LogoutRequestDTO;
@@ -11,6 +12,7 @@ import com.nutrilens.auth.repository.RefreshTokenRepository;
 import com.nutrilens.auth.repository.UserRepository;
 import com.nutrilens.auth.security.JwtTokenProvider;
 import com.nutrilens.auth.security.TokenBlacklistService;
+import com.nutrilens.common.exception.BadRequestException;
 import com.nutrilens.common.exception.UnauthorizedException;
 import com.nutrilens.common.security.JwtUtils;
 import org.junit.jupiter.api.BeforeEach;
@@ -185,5 +187,44 @@ class AuthRefreshAndLogoutTest {
         assertTrue(stored.getRevoked());
         verify(refreshTokenRepository).save(stored);
         verify(loginAuditService).recordEvent(eq(2L), eq("baophan"), eq("LOGOUT"), any(ClientRequestMetadata.class), isNull());
+    }
+
+    @Test
+    void changePassword_revokesAllActiveRefreshTokensAndRecordsAuditEvent() {
+        when(userRepository.findByUsername("baophan")).thenReturn(Optional.of(sampleUser));
+        when(passwordEncoder.matches("oldSecret1", "encoded-hash")).thenReturn(true);
+        when(passwordEncoder.matches("newSecret2", "encoded-hash")).thenReturn(false);
+        when(passwordEncoder.encode("newSecret2")).thenReturn("new-encoded-hash");
+
+        ClientRequestMetadata meta = ClientRequestMetadata.builder()
+                .ipAddress("14.232.10.55")
+                .deviceName("Chrome on Windows 10/11")
+                .platform("WEB")
+                .build();
+
+        authService.changePassword("baophan", new ChangePasswordRequestDTO("oldSecret1", "newSecret2"), meta);
+
+        assertEquals("new-encoded-hash", sampleUser.getPasswordHash());
+        verify(userRepository).save(sampleUser);
+        verify(refreshTokenRepository).revokeAllActiveByUserId(2L);
+        verify(loginAuditService).recordEvent(eq(2L), eq("baophan"), eq("PASSWORD_CHANGED"), eq(meta), isNull());
+    }
+
+    @Test
+    void changePassword_withWrongCurrentPassword_recordsFailedAuditAndDoesNotRevokeTokens() {
+        when(userRepository.findByUsername("baophan")).thenReturn(Optional.of(sampleUser));
+        when(passwordEncoder.matches("wrongCurrent", "encoded-hash")).thenReturn(false);
+
+        ClientRequestMetadata meta = ClientRequestMetadata.builder()
+                .ipAddress("198.51.100.44")
+                .deviceName("Chrome on Windows 10/11")
+                .platform("WEB")
+                .build();
+
+        assertThrows(BadRequestException.class,
+                () -> authService.changePassword("baophan", new ChangePasswordRequestDTO("wrongCurrent", "newSecret2"), meta));
+
+        verify(refreshTokenRepository, never()).revokeAllActiveByUserId(anyLong());
+        verify(loginAuditService).recordEvent(eq(2L), eq("baophan"), eq("PASSWORD_CHANGE_FAILED"), eq(meta), eq("Invalid current password"));
     }
 }
