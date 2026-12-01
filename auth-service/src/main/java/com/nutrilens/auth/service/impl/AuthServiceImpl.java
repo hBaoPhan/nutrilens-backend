@@ -250,6 +250,55 @@ public class AuthServiceImpl implements AuthService {
         return mapToAuthResponse(updatedUser, null, null);
     }
 
+    @Override
+    @Transactional
+    public AuthResponseDTO updateAccountInfo(String username, com.nutrilens.auth.dto.UpdateAccountInfoRequestDTO request) {
+        log.info("[AUTH SERVICE] Updating account info (fullName/email) for user '{}'", username);
+        User user = userRepository.findByUsername(username)
+                .filter(User::getIsActive)
+                .orElseThrow(() -> new EntityNotFoundException("Không tìm thấy tài khoản: " + username));
+
+        String cleanFullName = request.getFullName().trim();
+        String cleanEmail = request.getEmail().trim().toLowerCase();
+
+        if (!cleanEmail.equalsIgnoreCase(user.getEmail()) && userRepository.existsByEmail(cleanEmail)) {
+            throw new BadRequestException("Email này đã được sử dụng bởi tài khoản khác");
+        }
+
+        user.setFullName(cleanFullName);
+        user.setEmail(cleanEmail);
+
+        User updatedUser = userRepository.save(user);
+        publishUserProfileUpdated(updatedUser);
+        return mapToAuthResponse(updatedUser, null, null);
+    }
+
+    @Override
+    @Transactional
+    public void changePassword(String username, com.nutrilens.auth.dto.ChangePasswordRequestDTO request, ClientRequestMetadata metadata) {
+        log.info("[AUTH SERVICE] Changing password for user '{}'", username);
+        User user = userRepository.findByUsername(username)
+                .filter(User::getIsActive)
+                .orElseThrow(() -> new EntityNotFoundException("Không tìm thấy tài khoản: " + username));
+
+        if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPasswordHash())) {
+            recordAudit(user.getId(), user.getUsername(), "PASSWORD_CHANGE_FAILED", metadata,
+                    "Invalid current password");
+            throw new BadRequestException("Mật khẩu hiện tại không chính xác");
+        }
+        if (passwordEncoder.matches(request.getNewPassword(), user.getPasswordHash())) {
+            throw new BadRequestException("Mật khẩu mới phải khác mật khẩu hiện tại");
+        }
+
+        user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
+        userRepository.save(user);
+
+        // Invalidate all existing refresh-token sessions across devices after a password change
+        refreshTokenRepository.revokeAllActiveByUserId(user.getId());
+        recordAudit(user.getId(), user.getUsername(), "PASSWORD_CHANGED", metadata, null);
+        log.info("[AUTH SERVICE] Password changed and all active refresh sessions revoked for user '{}'", user.getUsername());
+    }
+
     private void publishUserProfileUpdated(User user) {
         if (eventPublisher == null || user == null) {
             return;

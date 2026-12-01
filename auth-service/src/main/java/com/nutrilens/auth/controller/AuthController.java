@@ -1,11 +1,13 @@
 package com.nutrilens.auth.controller;
 
 import com.nutrilens.auth.dto.AuthResponseDTO;
+import com.nutrilens.auth.dto.ChangePasswordRequestDTO;
 import com.nutrilens.auth.dto.ClientRequestMetadata;
 import com.nutrilens.auth.dto.LoginRequestDTO;
 import com.nutrilens.auth.dto.LogoutRequestDTO;
 import com.nutrilens.auth.dto.RefreshTokenRequestDTO;
 import com.nutrilens.auth.dto.RegisterRequestDTO;
+import com.nutrilens.auth.dto.UpdateAccountInfoRequestDTO;
 import com.nutrilens.auth.dto.UpdateProfileRequestDTO;
 import com.nutrilens.auth.security.ClientMetadataExtractor;
 import com.nutrilens.auth.service.AuthService;
@@ -20,7 +22,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
@@ -130,6 +134,76 @@ public class AuthController {
         updated.setSuccess(true);
         updated.setMessage("Profile updated successfully");
         return ResponseEntity.ok(updated);
+    }
+
+    @PutMapping("/account")
+    @PreAuthorize("hasAnyRole('USER', 'NUTRITIONIST', 'ADMIN')")
+    public ResponseEntity<AuthResponseDTO> updateAccountInfo(
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_USERNAME, required = false) String gatewayUsername,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_ROLE, required = false) String gatewayRole,
+            Authentication authentication,
+            @Valid @RequestBody UpdateAccountInfoRequestDTO request) {
+        String authenticatedUser = (gatewayUsername != null && !gatewayUsername.isBlank())
+                ? gatewayUsername
+                : (authentication != null ? authentication.getName() : null);
+        String resolvedRole = resolveEffectiveRole(gatewayRole, authentication);
+
+        String targetUser = SecurityHeaderUtils.resolveTargetUsername(null, authenticatedUser, resolvedRole);
+        SecurityHeaderUtils.requireRole(
+                resolvedRole,
+                SecurityHeaderUtils.ROLE_USER,
+                SecurityHeaderUtils.ROLE_NUTRITIONIST,
+                SecurityHeaderUtils.ROLE_ADMIN
+        );
+
+        AuthResponseDTO updated = authService.updateAccountInfo(targetUser, request);
+        updated.setSuccess(true);
+        updated.setMessage("Cập nhật thông tin tài khoản thành công");
+        return ResponseEntity.ok(updated);
+    }
+
+    @PutMapping("/change-password")
+    @PreAuthorize("hasAnyRole('USER', 'NUTRITIONIST', 'ADMIN')")
+    public ResponseEntity<Map<String, Object>> changePassword(
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_USERNAME, required = false) String gatewayUsername,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_ROLE, required = false) String gatewayRole,
+            Authentication authentication,
+            @Valid @RequestBody ChangePasswordRequestDTO request,
+            HttpServletRequest httpRequest) {
+        String authenticatedUser = (gatewayUsername != null && !gatewayUsername.isBlank())
+                ? gatewayUsername
+                : (authentication != null ? authentication.getName() : null);
+        String resolvedRole = resolveEffectiveRole(gatewayRole, authentication);
+
+        String targetUser = SecurityHeaderUtils.resolveTargetUsername(null, authenticatedUser, resolvedRole);
+        SecurityHeaderUtils.requireRole(
+                resolvedRole,
+                SecurityHeaderUtils.ROLE_USER,
+                SecurityHeaderUtils.ROLE_NUTRITIONIST,
+                SecurityHeaderUtils.ROLE_ADMIN
+        );
+
+        ClientRequestMetadata metadata = ClientMetadataExtractor.extract(httpRequest);
+        authService.changePassword(targetUser, request, metadata);
+
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "message", "Đổi mật khẩu thành công"
+        ));
+    }
+
+    private String resolveEffectiveRole(String gatewayRole, Authentication authentication) {
+        if (gatewayRole != null && !gatewayRole.isBlank()) {
+            return gatewayRole.trim();
+        }
+        if (authentication != null && authentication.getAuthorities() != null) {
+            return authentication.getAuthorities().stream()
+                    .map(GrantedAuthority::getAuthority)
+                    .filter(a -> a != null && !a.isBlank())
+                    .findFirst()
+                    .orElse(null);
+        }
+        return null;
     }
 
     // =========================================================================

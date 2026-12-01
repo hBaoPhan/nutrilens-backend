@@ -1,11 +1,13 @@
 package com.nutrilens.auth.service;
 
 import com.nutrilens.auth.dto.AuthResponseDTO;
+import com.nutrilens.auth.dto.ChangePasswordRequestDTO;
 import com.nutrilens.auth.dto.ClientRequestMetadata;
 import com.nutrilens.auth.dto.LoginRequestDTO;
 import com.nutrilens.auth.dto.LogoutRequestDTO;
 import com.nutrilens.auth.dto.RefreshTokenRequestDTO;
 import com.nutrilens.auth.dto.RegisterRequestDTO;
+import com.nutrilens.auth.dto.UpdateAccountInfoRequestDTO;
 import com.nutrilens.auth.dto.UpdateProfileRequestDTO;
 import com.nutrilens.common.dto.response.UserSummaryDTO;
 
@@ -32,6 +34,12 @@ public interface AuthService {
 
     AuthResponseDTO getCurrentUser(String username);
     AuthResponseDTO updateProfile(String username, UpdateProfileRequestDTO request);
+    AuthResponseDTO updateAccountInfo(String username, UpdateAccountInfoRequestDTO request);
+
+    default void changePassword(String username, ChangePasswordRequestDTO request) {
+        changePassword(username, request, ClientRequestMetadata.unknown());
+    }
+    void changePassword(String username, ChangePasswordRequestDTO request, ClientRequestMetadata metadata);
     UserSummaryDTO getUserSummary(String username);
     UserSummaryDTO getUserSummaryById(Long id);
     long countActiveUsers();

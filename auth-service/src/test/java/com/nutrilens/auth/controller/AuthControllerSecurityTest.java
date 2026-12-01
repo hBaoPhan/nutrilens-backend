@@ -19,9 +19,12 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -92,5 +95,51 @@ class AuthControllerSecurityTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.status").value(401))
                 .andExpect(jsonPath("$.message").value("Invalid password credentials"));
+    }
+
+    @Test
+    void updateAccountInfo_validatesEmailAndUpdatesSelf() throws Exception {
+        when(authService.updateAccountInfo(eq("baophan"), any()))
+                .thenReturn(AuthResponseDTO.builder()
+                        .username("baophan")
+                        .fullName("Bao Phan Updated")
+                        .email("new@nutrilen.app")
+                        .build());
+
+        mockMvc.perform(put("/api/v1/auth/account")
+                        .header(SecurityHeaderUtils.HEADER_USER_USERNAME, "baophan")
+                        .header(SecurityHeaderUtils.HEADER_USER_ROLE, "ROLE_USER")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Bao Phan Updated\",\"email\":\"new@nutrilen.app\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fullName").value("Bao Phan Updated"))
+                .andExpect(jsonPath("$.email").value("new@nutrilen.app"));
+
+        mockMvc.perform(put("/api/v1/auth/account")
+                        .header(SecurityHeaderUtils.HEADER_USER_USERNAME, "baophan")
+                        .header(SecurityHeaderUtils.HEADER_USER_ROLE, "ROLE_USER")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Bao\",\"email\":\"invalid-email\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void changePassword_validatesMinLengthAndInvokesService() throws Exception {
+        mockMvc.perform(put("/api/v1/auth/change-password")
+                        .header(SecurityHeaderUtils.HEADER_USER_USERNAME, "baophan")
+                        .header(SecurityHeaderUtils.HEADER_USER_ROLE, "ROLE_USER")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currentPassword\":\"oldPass1\",\"newPassword\":\"newPass123\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+
+        verify(authService).changePassword(eq("baophan"), any());
+
+        mockMvc.perform(put("/api/v1/auth/change-password")
+                        .header(SecurityHeaderUtils.HEADER_USER_USERNAME, "baophan")
+                        .header(SecurityHeaderUtils.HEADER_USER_ROLE, "ROLE_USER")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currentPassword\":\"oldPass1\",\"newPassword\":\"123\"}"))
+                .andExpect(status().isBadRequest());
     }
 }
