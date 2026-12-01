@@ -138,6 +138,39 @@ class JwtAuthFilterTest {
     }
 
     @Test
+    void adminAuthAuditEndpoints_allowOnlyAdminAndBlockNonAdminWith403() {
+        String userToken = createToken("baophan", "ROLE_USER", 2L, 60_000L);
+        MockServerHttpRequest userReq = MockServerHttpRequest.get("/api/v1/admin/auth/login-history")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                .build();
+        MockServerWebExchange userExchange = MockServerWebExchange.from(userReq);
+        filter.filter(userExchange, ex -> Mono.empty()).block();
+        assertEquals(HttpStatus.FORBIDDEN, userExchange.getResponse().getStatusCode());
+
+        String nutriToken = createToken("dr_lan", "ROLE_NUTRITIONIST", 5L, 60_000L);
+        MockServerHttpRequest nutriReq = MockServerHttpRequest.get("/api/v1/admin/auth/sessions")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + nutriToken)
+                .build();
+        MockServerWebExchange nutriExchange = MockServerWebExchange.from(nutriReq);
+        filter.filter(nutriExchange, ex -> Mono.empty()).block();
+        assertEquals(HttpStatus.FORBIDDEN, nutriExchange.getResponse().getStatusCode());
+
+        String adminToken = createToken("admin", "ROLE_ADMIN", 1L, 60_000L);
+        MockServerHttpRequest adminReq = MockServerHttpRequest.get("/api/v1/admin/auth/login-history")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                .build();
+        MockServerWebExchange adminExchange = MockServerWebExchange.from(adminReq);
+        AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+        filter.filter(adminExchange, ex -> {
+            forwarded.set(ex);
+            return Mono.empty();
+        }).block();
+
+        assertNotNull(forwarded.get());
+        assertEquals("ROLE_ADMIN", forwarded.get().getRequest().getHeaders().getFirst(SecurityHeaderUtils.HEADER_USER_ROLE));
+    }
+
+    @Test
     void spoofedAdminHeader_withValidUserJwt_isOverwrittenByRealJwtIdentity() {
         String userToken = createToken("baophan", "ROLE_USER", 2L, 60_000L);
         MockServerHttpRequest request = MockServerHttpRequest.get("/api/v1/auth/me")

@@ -1,6 +1,7 @@
 package com.nutrilens.auth.controller;
 
 import com.nutrilens.auth.dto.AuthResponseDTO;
+import com.nutrilens.auth.dto.ClientRequestMetadata;
 import com.nutrilens.auth.dto.LoginRequestDTO;
 import com.nutrilens.auth.service.AuthService;
 import com.nutrilens.common.dto.response.UserSummaryDTO;
@@ -82,7 +83,7 @@ class AuthControllerSecurityTest {
 
     @Test
     void login_withInvalidCredentials_returns401JsonEnvelope() throws Exception {
-        when(authService.login(any(LoginRequestDTO.class)))
+        when(authService.login(any(LoginRequestDTO.class), any(ClientRequestMetadata.class)))
                 .thenThrow(new UnauthorizedException("Invalid password credentials"));
 
         mockMvc.perform(post("/api/v1/auth/login")

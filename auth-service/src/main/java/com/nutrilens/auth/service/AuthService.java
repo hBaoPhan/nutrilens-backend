@@ -1,6 +1,7 @@
 package com.nutrilens.auth.service;
 
 import com.nutrilens.auth.dto.AuthResponseDTO;
+import com.nutrilens.auth.dto.ClientRequestMetadata;
 import com.nutrilens.auth.dto.LoginRequestDTO;
 import com.nutrilens.auth.dto.LogoutRequestDTO;
 import com.nutrilens.auth.dto.RefreshTokenRequestDTO;
@@ -9,10 +10,26 @@ import com.nutrilens.auth.dto.UpdateProfileRequestDTO;
 import com.nutrilens.common.dto.response.UserSummaryDTO;
 
 public interface AuthService {
-    AuthResponseDTO login(LoginRequestDTO request);
-    AuthResponseDTO register(RegisterRequestDTO request);
-    AuthResponseDTO refreshToken(RefreshTokenRequestDTO request);
-    void logout(String username, String authorizationHeader, LogoutRequestDTO request);
+    default AuthResponseDTO login(LoginRequestDTO request) {
+        return login(request, ClientRequestMetadata.unknown());
+    }
+    AuthResponseDTO login(LoginRequestDTO request, ClientRequestMetadata metadata);
+
+    default AuthResponseDTO register(RegisterRequestDTO request) {
+        return register(request, ClientRequestMetadata.unknown());
+    }
+    AuthResponseDTO register(RegisterRequestDTO request, ClientRequestMetadata metadata);
+
+    default AuthResponseDTO refreshToken(RefreshTokenRequestDTO request) {
+        return refreshToken(request, ClientRequestMetadata.unknown());
+    }
+    AuthResponseDTO refreshToken(RefreshTokenRequestDTO request, ClientRequestMetadata metadata);
+
+    default void logout(String username, String authorizationHeader, LogoutRequestDTO request) {
+        logout(username, authorizationHeader, request, ClientRequestMetadata.unknown());
+    }
+    void logout(String username, String authorizationHeader, LogoutRequestDTO request, ClientRequestMetadata metadata);
+
     AuthResponseDTO getCurrentUser(String username);
     AuthResponseDTO updateProfile(String username, UpdateProfileRequestDTO request);
     UserSummaryDTO getUserSummary(String username);

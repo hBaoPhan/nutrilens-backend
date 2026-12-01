@@ -1,15 +1,18 @@
 package com.nutrilens.auth.controller;
 
 import com.nutrilens.auth.dto.AuthResponseDTO;
+import com.nutrilens.auth.dto.ClientRequestMetadata;
 import com.nutrilens.auth.dto.LoginRequestDTO;
 import com.nutrilens.auth.dto.LogoutRequestDTO;
 import com.nutrilens.auth.dto.RefreshTokenRequestDTO;
 import com.nutrilens.auth.dto.RegisterRequestDTO;
 import com.nutrilens.auth.dto.UpdateProfileRequestDTO;
+import com.nutrilens.auth.security.ClientMetadataExtractor;
 import com.nutrilens.auth.service.AuthService;
 import com.nutrilens.common.dto.response.UserSummaryDTO;
 import com.nutrilens.common.security.SecurityHeaderUtils;
 import io.swagger.v3.oas.annotations.Hidden;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,24 +37,33 @@ public class AuthController {
     private String internalServiceToken;
 
     @PostMapping("/login")
-    public ResponseEntity<AuthResponseDTO> login(@Valid @RequestBody LoginRequestDTO request) {
-        AuthResponseDTO response = authService.login(request);
+    public ResponseEntity<AuthResponseDTO> login(
+            @Valid @RequestBody LoginRequestDTO request,
+            HttpServletRequest httpRequest) {
+        ClientRequestMetadata metadata = ClientMetadataExtractor.extract(httpRequest);
+        AuthResponseDTO response = authService.login(request, metadata);
         response.setSuccess(true);
         response.setMessage("Login successful");
         return ResponseEntity.ok(response);
     }
 
     @PostMapping("/register")
-    public ResponseEntity<AuthResponseDTO> register(@Valid @RequestBody RegisterRequestDTO request) {
-        AuthResponseDTO response = authService.register(request);
+    public ResponseEntity<AuthResponseDTO> register(
+            @Valid @RequestBody RegisterRequestDTO request,
+            HttpServletRequest httpRequest) {
+        ClientRequestMetadata metadata = ClientMetadataExtractor.extract(httpRequest);
+        AuthResponseDTO response = authService.register(request, metadata);
         response.setSuccess(true);
         response.setMessage("User registered successfully");
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
     @PostMapping("/refresh")
-    public ResponseEntity<AuthResponseDTO> refreshToken(@Valid @RequestBody RefreshTokenRequestDTO request) {
-        AuthResponseDTO response = authService.refreshToken(request);
+    public ResponseEntity<AuthResponseDTO> refreshToken(
+            @Valid @RequestBody RefreshTokenRequestDTO request,
+            HttpServletRequest httpRequest) {
+        ClientRequestMetadata metadata = ClientMetadataExtractor.extract(httpRequest);
+        AuthResponseDTO response = authService.refreshToken(request, metadata);
         response.setSuccess(true);
         response.setMessage("Token refreshed successfully");
         return ResponseEntity.ok(response);
@@ -62,11 +74,13 @@ public class AuthController {
             @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_USERNAME, required = false) String gatewayUsername,
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorizationHeader,
             Authentication authentication,
-            @RequestBody(required = false) LogoutRequestDTO request) {
+            @RequestBody(required = false) LogoutRequestDTO request,
+            HttpServletRequest httpRequest) {
         String authenticatedUser = (gatewayUsername != null && !gatewayUsername.isBlank())
                 ? gatewayUsername
                 : (authentication != null ? authentication.getName() : null);
-        authService.logout(authenticatedUser, authorizationHeader, request);
+        ClientRequestMetadata metadata = ClientMetadataExtractor.extract(httpRequest);
+        authService.logout(authenticatedUser, authorizationHeader, request, metadata);
         return ResponseEntity.ok(Map.of(
                 "success", true,
                 "message", "Logged out successfully"

@@ -31,6 +31,15 @@ public class RefreshToken {
     @Builder.Default
     private Boolean revoked = false;
 
+    @Column(name = "ip_address", length = 45)
+    private String ipAddress;
+
+    @Column(name = "device_name", length = 150)
+    private String deviceName;
+
+    @Column(name = "platform", length = 30)
+    private String platform;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

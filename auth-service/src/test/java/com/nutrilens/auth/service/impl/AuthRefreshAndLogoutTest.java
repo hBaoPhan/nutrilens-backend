@@ -1,6 +1,7 @@
 package com.nutrilens.auth.service.impl;
 
 import com.nutrilens.auth.dto.AuthResponseDTO;
+import com.nutrilens.auth.dto.ClientRequestMetadata;
 import com.nutrilens.auth.dto.LoginRequestDTO;
 import com.nutrilens.auth.dto.LogoutRequestDTO;
 import com.nutrilens.auth.dto.RefreshTokenRequestDTO;
@@ -19,6 +20,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -26,6 +28,8 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -41,6 +45,8 @@ class AuthRefreshAndLogoutTest {
     private PasswordEncoder passwordEncoder;
     @Mock
     private TokenBlacklistService tokenBlacklistService;
+    @Mock
+    private LoginAuditService loginAuditService;
 
     private JwtTokenProvider jwtTokenProvider;
     private AuthServiceImpl authService;
@@ -56,6 +62,7 @@ class AuthRefreshAndLogoutTest {
                 jwtTokenProvider,
                 tokenBlacklistService
         );
+        ReflectionTestUtils.setField(authService, "loginAuditService", loginAuditService);
         sampleUser = User.builder()
                 .id(2L)
                 .username("baophan")
@@ -71,12 +78,19 @@ class AuthRefreshAndLogoutTest {
     }
 
     @Test
-    void login_issuesAccessJwtWithJtiAndHashedRefreshToken() {
+    void login_issuesAccessJwtWithJtiHashedRefreshTokenAndRecordsAuditMetadata() {
         when(userRepository.findByUsername("baophan")).thenReturn(Optional.of(sampleUser));
         when(passwordEncoder.matches("secret", "encoded-hash")).thenReturn(true);
         when(refreshTokenRepository.save(any(RefreshToken.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        AuthResponseDTO resp = authService.login(new LoginRequestDTO("baophan", "secret"));
+        ClientRequestMetadata meta = ClientRequestMetadata.builder()
+                .ipAddress("203.162.4.190")
+                .deviceName("Samsung SM-S918B (Android 14)")
+                .platform("ANDROID")
+                .userAgent("UnityPlayer/2022.3")
+                .build();
+
+        AuthResponseDTO resp = authService.login(new LoginRequestDTO("baophan", "secret"), meta);
 
         assertNotNull(resp.getToken());
         assertNotNull(resp.getRefreshToken());
@@ -87,6 +101,27 @@ class AuthRefreshAndLogoutTest {
         assertEquals(JwtUtils.sha256Hex(resp.getRefreshToken()), captor.getValue().getTokenHash());
         assertNotEquals(resp.getRefreshToken(), captor.getValue().getTokenHash());
         assertFalse(captor.getValue().getRevoked());
+        assertEquals("203.162.4.190", captor.getValue().getIpAddress());
+        assertEquals("Samsung SM-S918B (Android 14)", captor.getValue().getDeviceName());
+        assertEquals("ANDROID", captor.getValue().getPlatform());
+
+        verify(loginAuditService).recordEvent(eq(2L), eq("baophan"), eq("LOGIN_SUCCESS"), eq(meta), isNull());
+    }
+
+    @Test
+    void login_withWrongPassword_recordsFailedLoginAuditEvent() {
+        when(userRepository.findByUsername("baophan")).thenReturn(Optional.of(sampleUser));
+        when(passwordEncoder.matches("wrong", "encoded-hash")).thenReturn(false);
+
+        ClientRequestMetadata meta = ClientRequestMetadata.builder()
+                .ipAddress("198.51.100.22")
+                .deviceName("Chrome on Windows 10/11")
+                .platform("WEB")
+                .build();
+
+        assertThrows(UnauthorizedException.class,
+                () -> authService.login(new LoginRequestDTO("baophan", "wrong"), meta));
+        verify(loginAuditService).recordEvent(eq(2L), eq("baophan"), eq("LOGIN_FAILED"), eq(meta), eq("Invalid password credentials"));
     }
 
     @Test
@@ -110,6 +145,7 @@ class AuthRefreshAndLogoutTest {
         assertNotNull(resp.getToken());
         assertNotNull(resp.getRefreshToken());
         assertNotEquals(rawOld, resp.getRefreshToken());
+        verify(loginAuditService).recordEvent(eq(2L), eq("baophan"), eq("REFRESH_SUCCESS"), any(ClientRequestMetadata.class), isNull());
     }
 
     @Test
@@ -128,6 +164,7 @@ class AuthRefreshAndLogoutTest {
         assertThrows(UnauthorizedException.class,
                 () -> authService.refreshToken(new RefreshTokenRequestDTO(rawStolen)));
         verify(refreshTokenRepository).revokeAllActiveByUserId(2L);
+        verify(loginAuditService).recordEvent(eq(2L), eq("user#2"), eq("REFRESH_REPLAY_DETECTED"), any(ClientRequestMetadata.class), anyString());
     }
 
     @Test
@@ -147,5 +184,6 @@ class AuthRefreshAndLogoutTest {
         verify(tokenBlacklistService).blacklistAccessToken("Bearer some.jwt.token");
         assertTrue(stored.getRevoked());
         verify(refreshTokenRepository).save(stored);
+        verify(loginAuditService).recordEvent(eq(2L), eq("baophan"), eq("LOGOUT"), any(ClientRequestMetadata.class), isNull());
     }
 }

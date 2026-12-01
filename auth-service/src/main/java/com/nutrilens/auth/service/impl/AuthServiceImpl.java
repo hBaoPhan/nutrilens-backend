@@ -1,6 +1,7 @@
 package com.nutrilens.auth.service.impl;
 
 import com.nutrilens.auth.dto.AuthResponseDTO;
+import com.nutrilens.auth.dto.ClientRequestMetadata;
 import com.nutrilens.auth.dto.LoginRequestDTO;
 import com.nutrilens.auth.dto.LogoutRequestDTO;
 import com.nutrilens.auth.dto.RefreshTokenRequestDTO;
@@ -48,28 +49,38 @@ public class AuthServiceImpl implements AuthService {
     @Autowired(required = false)
     private ApplicationEventPublisher eventPublisher;
 
+    @Autowired(required = false)
+    private LoginAuditService loginAuditService;
+
     @Override
     @Transactional
-    public AuthResponseDTO login(LoginRequestDTO request) {
+    public AuthResponseDTO login(LoginRequestDTO request, ClientRequestMetadata metadata) {
         log.info("[AUTH SERVICE] Login attempt for user: {}", request.getUsername());
         User user = userRepository.findByUsername(request.getUsername())
                 .filter(User::getIsActive)
-                .orElseThrow(() -> new EntityNotFoundException("User not found or account inactive: " + request.getUsername()));
+                .orElse(null);
+
+        if (user == null) {
+            recordAudit(null, request.getUsername(), "LOGIN_FAILED", metadata, "User not found or account inactive");
+            throw new EntityNotFoundException("User not found or account inactive: " + request.getUsername());
+        }
 
         if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
             log.warn("[AUTH SERVICE] Invalid password for user: {}", request.getUsername());
+            recordAudit(user.getId(), user.getUsername(), "LOGIN_FAILED", metadata, "Invalid password credentials");
             throw new UnauthorizedException("Invalid password credentials");
         }
 
         String token = jwtTokenProvider.generateToken(user);
-        String refreshToken = issueRefreshToken(user);
+        String refreshToken = issueRefreshToken(user, metadata);
+        recordAudit(user.getId(), user.getUsername(), "LOGIN_SUCCESS", metadata, null);
         log.info("[AUTH SERVICE] Login successful for user: {}", user.getUsername());
         return mapToAuthResponse(user, token, refreshToken);
     }
 
     @Override
     @Transactional
-    public AuthResponseDTO register(RegisterRequestDTO request) {
+    public AuthResponseDTO register(RegisterRequestDTO request, ClientRequestMetadata metadata) {
         log.info("[AUTH SERVICE] Registering new user: {}, email: {}", request.getUsername(), request.getEmail());
         if (userRepository.existsByUsername(request.getUsername())) {
             throw new BadRequestException("Username is already taken");
@@ -97,13 +108,14 @@ public class AuthServiceImpl implements AuthService {
         User savedUser = userRepository.save(newUser);
         publishUserProfileUpdated(savedUser);
         String token = jwtTokenProvider.generateToken(savedUser);
-        String refreshToken = issueRefreshToken(savedUser);
+        String refreshToken = issueRefreshToken(savedUser, metadata);
+        recordAudit(savedUser.getId(), savedUser.getUsername(), "REGISTER_SUCCESS", metadata, null);
         return mapToAuthResponse(savedUser, token, refreshToken);
     }
 
     @Override
     @Transactional
-    public AuthResponseDTO refreshToken(RefreshTokenRequestDTO request) {
+    public AuthResponseDTO refreshToken(RefreshTokenRequestDTO request, ClientRequestMetadata metadata) {
         String rawRefresh = request.getRefreshToken().trim();
         String hash = JwtUtils.sha256Hex(rawRefresh);
 
@@ -114,6 +126,8 @@ public class AuthServiceImpl implements AuthService {
             // Replay of an already-rotated/revoked refresh token -> revoke all sessions for safety
             refreshTokenRepository.revokeAllActiveByUserId(stored.getUserId());
             log.warn("[AUTH SERVICE] Refresh token replay detected for userId={}; revoked all active sessions", stored.getUserId());
+            recordAudit(stored.getUserId(), "user#" + stored.getUserId(), "REFRESH_REPLAY_DETECTED", metadata,
+                    "Revoked refresh token replayed; all active sessions invalidated");
             throw new UnauthorizedException("Unauthorized: Refresh token has been revoked");
         }
 
@@ -132,41 +146,60 @@ public class AuthServiceImpl implements AuthService {
         refreshTokenRepository.save(stored);
 
         String newAccessToken = jwtTokenProvider.generateToken(user);
-        String newRefreshToken = issueRefreshToken(user);
+        String newRefreshToken = issueRefreshToken(user, metadata);
+        recordAudit(user.getId(), user.getUsername(), "REFRESH_SUCCESS", metadata, null);
         log.info("[AUTH SERVICE] Rotated refresh token for user: {}", user.getUsername());
         return mapToAuthResponse(user, newAccessToken, newRefreshToken);
     }
 
     @Override
     @Transactional
-    public void logout(String username, String authorizationHeader, LogoutRequestDTO request) {
+    public void logout(String username, String authorizationHeader, LogoutRequestDTO request, ClientRequestMetadata metadata) {
         tokenBlacklistService.blacklistAccessToken(authorizationHeader);
 
+        Long resolvedUserId = null;
         if (request != null && request.getRefreshToken() != null && !request.getRefreshToken().isBlank()) {
             String hash = JwtUtils.sha256Hex(request.getRefreshToken().trim());
-            refreshTokenRepository.findByTokenHash(hash).ifPresent(rt -> {
+            var found = refreshTokenRepository.findByTokenHash(hash);
+            if (found.isPresent()) {
+                RefreshToken rt = found.get();
+                resolvedUserId = rt.getUserId();
                 rt.setRevoked(true);
                 refreshTokenRepository.save(rt);
-            });
+            }
         } else if (username != null && !username.isBlank()) {
-            userRepository.findByUsername(username.trim())
-                    .ifPresent(user -> refreshTokenRepository.revokeAllActiveByUserId(user.getId()));
+            var optUser = userRepository.findByUsername(username.trim());
+            if (optUser.isPresent()) {
+                resolvedUserId = optUser.get().getId();
+                refreshTokenRepository.revokeAllActiveByUserId(resolvedUserId);
+            }
         }
+        recordAudit(resolvedUserId, username, "LOGOUT", metadata, null);
         log.info("[AUTH SERVICE] Logout completed for user: {}", username);
     }
 
-    private String issueRefreshToken(User user) {
+    private void recordAudit(Long userId, String username, String eventType, ClientRequestMetadata metadata, String failureReason) {
+        if (loginAuditService != null) {
+            loginAuditService.recordEvent(userId, username, eventType, metadata, failureReason);
+        }
+    }
+
+    private String issueRefreshToken(User user, ClientRequestMetadata metadata) {
         byte[] bytes = new byte[32];
         SECURE_RANDOM.nextBytes(bytes);
         String rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         String hash = JwtUtils.sha256Hex(rawToken);
         long ttlSeconds = Math.max(60L, jwtTokenProvider.getRefreshExpirationMs() / 1000L);
+        ClientRequestMetadata safeMeta = metadata != null ? metadata : ClientRequestMetadata.unknown();
 
         RefreshToken entity = RefreshToken.builder()
                 .userId(user.getId())
                 .tokenHash(hash)
                 .expiresAt(LocalDateTime.now().plusSeconds(ttlSeconds))
                 .revoked(false)
+                .ipAddress(safeMeta.getIpAddress())
+                .deviceName(safeMeta.getDeviceName())
+                .platform(safeMeta.getPlatform())
                 .build();
         refreshTokenRepository.save(entity);
         return rawToken;
