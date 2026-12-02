@@ -7,6 +7,7 @@ import com.nutrilens.auth.dto.UpdateUserStatusRequestDTO;
 import com.nutrilens.auth.entity.User;
 import com.nutrilens.auth.repository.RefreshTokenRepository;
 import com.nutrilens.auth.repository.UserRepository;
+import com.nutrilens.auth.security.TokenBlacklistService;
 import com.nutrilens.auth.service.AdminUserService;
 import com.nutrilens.common.dto.response.LabelCountDTO;
 import com.nutrilens.common.dto.response.UserAnalyticsSummaryDTO;
@@ -15,6 +16,7 @@ import com.nutrilens.common.exception.EntityNotFoundException;
 import com.nutrilens.common.security.SecurityHeaderUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -40,6 +42,9 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
+
+    @Autowired(required = false)
+    private TokenBlacklistService tokenBlacklistService;
 
     @Override
     @Transactional(readOnly = true)
@@ -110,8 +115,12 @@ public class AdminUserServiceImpl implements AdminUserService {
         User saved = userRepository.save(user);
 
         if (!nextActive) {
+            if (tokenBlacklistService != null) {
+                var activeTokens = refreshTokenRepository.findByUserIdAndRevokedFalse(saved.getId());
+                tokenBlacklistService.blacklistRefreshTokens(activeTokens);
+            }
             int revokedCount = refreshTokenRepository.revokeAllActiveByUserId(saved.getId());
-            log.info("[AUDIT] Admin '{}' LOCKED user '{}' (id={}), revoked {} refresh tokens. Reason: {}",
+            log.info("[AUDIT] Admin '{}' LOCKED user '{}' (id={}), revoked {} refresh tokens & blacklisted active JWTs. Reason: {}",
                     actorUsername, saved.getUsername(), saved.getId(), revokedCount,
                     request.getReason() != null ? request.getReason().trim() : "N/A");
         } else {

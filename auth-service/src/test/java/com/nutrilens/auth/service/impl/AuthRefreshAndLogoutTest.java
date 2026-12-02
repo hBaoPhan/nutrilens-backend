@@ -100,12 +100,15 @@ class AuthRefreshAndLogoutTest {
 
         ArgumentCaptor<RefreshToken> captor = ArgumentCaptor.forClass(RefreshToken.class);
         verify(refreshTokenRepository).save(captor.capture());
+        String expectedJti = jwtTokenProvider.extractAllClaims(resp.getToken()).getId();
         assertEquals(JwtUtils.sha256Hex(resp.getRefreshToken()), captor.getValue().getTokenHash());
         assertNotEquals(resp.getRefreshToken(), captor.getValue().getTokenHash());
         assertFalse(captor.getValue().getRevoked());
         assertEquals("203.162.4.190", captor.getValue().getIpAddress());
         assertEquals("Samsung SM-S918B (Android 14)", captor.getValue().getDeviceName());
         assertEquals("ANDROID", captor.getValue().getPlatform());
+        assertEquals(expectedJti, captor.getValue().getAccessTokenJti());
+        assertNotNull(captor.getValue().getAccessTokenExpiresAt());
 
         verify(loginAuditService).recordEvent(eq(2L), eq("baophan"), eq("LOGIN_SUCCESS"), eq(meta), isNull());
     }
@@ -162,9 +165,13 @@ class AuthRefreshAndLogoutTest {
                 .build();
 
         when(refreshTokenRepository.findByTokenHash(revoked.getTokenHash())).thenReturn(Optional.of(revoked));
+        RefreshToken activeWeb = RefreshToken.builder()
+                .id(12L).userId(2L).accessTokenJti("jti-web").accessTokenExpiresAt(LocalDateTime.now().plusHours(12)).revoked(false).build();
+        when(refreshTokenRepository.findByUserIdAndRevokedFalse(2L)).thenReturn(java.util.List.of(activeWeb));
 
         assertThrows(UnauthorizedException.class,
                 () -> authService.refreshToken(new RefreshTokenRequestDTO(rawStolen)));
+        verify(tokenBlacklistService).blacklistRefreshTokens(java.util.List.of(activeWeb));
         verify(refreshTokenRepository).revokeAllActiveByUserId(2L);
         verify(loginAuditService).recordEvent(eq(2L), eq("user#2"), eq("REFRESH_REPLAY_DETECTED"), any(ClientRequestMetadata.class), anyString());
     }
@@ -195,6 +202,11 @@ class AuthRefreshAndLogoutTest {
         when(passwordEncoder.matches("oldSecret1", "encoded-hash")).thenReturn(true);
         when(passwordEncoder.matches("newSecret2", "encoded-hash")).thenReturn(false);
         when(passwordEncoder.encode("newSecret2")).thenReturn("new-encoded-hash");
+        RefreshToken webSession = RefreshToken.builder()
+                .id(20L).userId(2L).platform("WEB").accessTokenJti("jti-web").accessTokenExpiresAt(LocalDateTime.now().plusHours(10)).revoked(false).build();
+        RefreshToken appSession = RefreshToken.builder()
+                .id(21L).userId(2L).platform("ANDROID").accessTokenJti("jti-app").accessTokenExpiresAt(LocalDateTime.now().plusHours(10)).revoked(false).build();
+        when(refreshTokenRepository.findByUserIdAndRevokedFalse(2L)).thenReturn(java.util.List.of(webSession, appSession));
 
         ClientRequestMetadata meta = ClientRequestMetadata.builder()
                 .ipAddress("14.232.10.55")
@@ -206,6 +218,7 @@ class AuthRefreshAndLogoutTest {
 
         assertEquals("new-encoded-hash", sampleUser.getPasswordHash());
         verify(userRepository).save(sampleUser);
+        verify(tokenBlacklistService).blacklistRefreshTokens(java.util.List.of(webSession, appSession));
         verify(refreshTokenRepository).revokeAllActiveByUserId(2L);
         verify(loginAuditService).recordEvent(eq(2L), eq("baophan"), eq("PASSWORD_CHANGED"), eq(meta), isNull());
     }

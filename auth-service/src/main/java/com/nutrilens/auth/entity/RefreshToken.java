@@ -40,6 +40,12 @@ public class RefreshToken {
     @Column(name = "platform", length = 30)
     private String platform;
 
+    @Column(name = "access_token_jti", length = 64)
+    private String accessTokenJti;
+
+    @Column(name = "access_token_expires_at")
+    private LocalDateTime accessTokenExpiresAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

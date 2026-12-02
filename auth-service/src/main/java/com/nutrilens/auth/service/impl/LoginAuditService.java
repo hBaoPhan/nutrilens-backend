@@ -9,9 +9,11 @@ import com.nutrilens.auth.entity.User;
 import com.nutrilens.auth.repository.LoginAuditLogRepository;
 import com.nutrilens.auth.repository.RefreshTokenRepository;
 import com.nutrilens.auth.repository.UserRepository;
+import com.nutrilens.auth.security.TokenBlacklistService;
 import com.nutrilens.common.exception.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -36,6 +38,9 @@ public class LoginAuditService {
     private final LoginAuditLogRepository loginAuditLogRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final UserRepository userRepository;
+
+    @Autowired(required = false)
+    private TokenBlacklistService tokenBlacklistService;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordEvent(
@@ -131,6 +136,10 @@ public class LoginAuditService {
                 .orElseThrow(() -> new EntityNotFoundException("Active session not found with ID: " + sessionId));
         token.setRevoked(true);
         refreshTokenRepository.save(token);
+
+        if (tokenBlacklistService != null) {
+            tokenBlacklistService.blacklistByJti(token.getAccessTokenJti(), token.getAccessTokenExpiresAt());
+        }
 
         String targetUsername = userRepository.findById(token.getUserId())
                 .map(User::getUsername)

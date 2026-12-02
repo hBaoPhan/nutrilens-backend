@@ -71,11 +71,11 @@ public class AuthServiceImpl implements AuthService {
             throw new UnauthorizedException("Invalid password credentials");
         }
 
-        String token = jwtTokenProvider.generateToken(user);
-        String refreshToken = issueRefreshToken(user, metadata);
+        JwtTokenProvider.GeneratedToken generated = jwtTokenProvider.generateTokenWithMetadata(user);
+        String refreshToken = issueRefreshToken(user, metadata, generated);
         recordAudit(user.getId(), user.getUsername(), "LOGIN_SUCCESS", metadata, null);
         log.info("[AUTH SERVICE] Login successful for user: {}", user.getUsername());
-        return mapToAuthResponse(user, token, refreshToken);
+        return mapToAuthResponse(user, generated.token(), refreshToken);
     }
 
     @Override
@@ -107,10 +107,10 @@ public class AuthServiceImpl implements AuthService {
 
         User savedUser = userRepository.save(newUser);
         publishUserProfileUpdated(savedUser);
-        String token = jwtTokenProvider.generateToken(savedUser);
-        String refreshToken = issueRefreshToken(savedUser, metadata);
+        JwtTokenProvider.GeneratedToken generated = jwtTokenProvider.generateTokenWithMetadata(savedUser);
+        String refreshToken = issueRefreshToken(savedUser, metadata, generated);
         recordAudit(savedUser.getId(), savedUser.getUsername(), "REGISTER_SUCCESS", metadata, null);
-        return mapToAuthResponse(savedUser, token, refreshToken);
+        return mapToAuthResponse(savedUser, generated.token(), refreshToken);
     }
 
     @Override
@@ -123,9 +123,9 @@ public class AuthServiceImpl implements AuthService {
                 .orElseThrow(() -> new UnauthorizedException("Unauthorized: Invalid refresh token"));
 
         if (Boolean.TRUE.equals(stored.getRevoked())) {
-            // Replay of an already-rotated/revoked refresh token -> revoke all sessions for safety
-            refreshTokenRepository.revokeAllActiveByUserId(stored.getUserId());
-            log.warn("[AUTH SERVICE] Refresh token replay detected for userId={}; revoked all active sessions", stored.getUserId());
+            // Replay of an already-rotated/revoked refresh token -> blacklist all active access JWTs & revoke all sessions
+            revokeAllActiveSessionsAndBlacklist(stored.getUserId());
+            log.warn("[AUTH SERVICE] Refresh token replay detected for userId={}; revoked & blacklisted all active sessions", stored.getUserId());
             recordAudit(stored.getUserId(), "user#" + stored.getUserId(), "REFRESH_REPLAY_DETECTED", metadata,
                     "Revoked refresh token replayed; all active sessions invalidated");
             throw new UnauthorizedException("Unauthorized: Refresh token has been revoked");
@@ -134,6 +134,7 @@ public class AuthServiceImpl implements AuthService {
         if (stored.getExpiresAt().isBefore(LocalDateTime.now())) {
             stored.setRevoked(true);
             refreshTokenRepository.save(stored);
+            tokenBlacklistService.blacklistByJti(stored.getAccessTokenJti(), stored.getAccessTokenExpiresAt());
             throw new UnauthorizedException("Unauthorized: Refresh token has expired");
         }
 
@@ -141,15 +142,16 @@ public class AuthServiceImpl implements AuthService {
                 .filter(User::getIsActive)
                 .orElseThrow(() -> new UnauthorizedException("Unauthorized: User account is inactive"));
 
-        // Rotate refresh token: revoke old token and issue a fresh pair
+        // Rotate refresh token: revoke old session, blacklist its old Access JWT (if still unexpired), and issue a fresh pair
         stored.setRevoked(true);
         refreshTokenRepository.save(stored);
+        tokenBlacklistService.blacklistByJti(stored.getAccessTokenJti(), stored.getAccessTokenExpiresAt());
 
-        String newAccessToken = jwtTokenProvider.generateToken(user);
-        String newRefreshToken = issueRefreshToken(user, metadata);
+        JwtTokenProvider.GeneratedToken generated = jwtTokenProvider.generateTokenWithMetadata(user);
+        String newRefreshToken = issueRefreshToken(user, metadata, generated);
         recordAudit(user.getId(), user.getUsername(), "REFRESH_SUCCESS", metadata, null);
         log.info("[AUTH SERVICE] Rotated refresh token for user: {}", user.getUsername());
-        return mapToAuthResponse(user, newAccessToken, newRefreshToken);
+        return mapToAuthResponse(user, generated.token(), newRefreshToken);
     }
 
     @Override
@@ -166,16 +168,23 @@ public class AuthServiceImpl implements AuthService {
                 resolvedUserId = rt.getUserId();
                 rt.setRevoked(true);
                 refreshTokenRepository.save(rt);
+                tokenBlacklistService.blacklistByJti(rt.getAccessTokenJti(), rt.getAccessTokenExpiresAt());
             }
         } else if (username != null && !username.isBlank()) {
             var optUser = userRepository.findByUsername(username.trim());
             if (optUser.isPresent()) {
                 resolvedUserId = optUser.get().getId();
-                refreshTokenRepository.revokeAllActiveByUserId(resolvedUserId);
+                revokeAllActiveSessionsAndBlacklist(resolvedUserId);
             }
         }
         recordAudit(resolvedUserId, username, "LOGOUT", metadata, null);
         log.info("[AUTH SERVICE] Logout completed for user: {}", username);
+    }
+
+    private void revokeAllActiveSessionsAndBlacklist(Long userId) {
+        var activeTokens = refreshTokenRepository.findByUserIdAndRevokedFalse(userId);
+        tokenBlacklistService.blacklistRefreshTokens(activeTokens);
+        refreshTokenRepository.revokeAllActiveByUserId(userId);
     }
 
     private void recordAudit(Long userId, String username, String eventType, ClientRequestMetadata metadata, String failureReason) {
@@ -184,7 +193,7 @@ public class AuthServiceImpl implements AuthService {
         }
     }
 
-    private String issueRefreshToken(User user, ClientRequestMetadata metadata) {
+    private String issueRefreshToken(User user, ClientRequestMetadata metadata, JwtTokenProvider.GeneratedToken accessToken) {
         byte[] bytes = new byte[32];
         SECURE_RANDOM.nextBytes(bytes);
         String rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
@@ -200,6 +209,8 @@ public class AuthServiceImpl implements AuthService {
                 .ipAddress(safeMeta.getIpAddress())
                 .deviceName(safeMeta.getDeviceName())
                 .platform(safeMeta.getPlatform())
+                .accessTokenJti(accessToken != null ? accessToken.jti() : null)
+                .accessTokenExpiresAt(accessToken != null ? accessToken.expiresAt() : null)
                 .build();
         refreshTokenRepository.save(entity);
         return rawToken;
@@ -293,10 +304,10 @@ public class AuthServiceImpl implements AuthService {
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         userRepository.save(user);
 
-        // Invalidate all existing refresh-token sessions across devices after a password change
-        refreshTokenRepository.revokeAllActiveByUserId(user.getId());
+        // Invalidate all existing refresh-token sessions and blacklist their Access JWTs across devices
+        revokeAllActiveSessionsAndBlacklist(user.getId());
         recordAudit(user.getId(), user.getUsername(), "PASSWORD_CHANGED", metadata, null);
-        log.info("[AUTH SERVICE] Password changed and all active refresh sessions revoked for user '{}'", user.getUsername());
+        log.info("[AUTH SERVICE] Password changed and all active sessions revoked & blacklisted for user '{}'", user.getUsername());
     }
 
     private void publishUserProfileUpdated(User user) {
