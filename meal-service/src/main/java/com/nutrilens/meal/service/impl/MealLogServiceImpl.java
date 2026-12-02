@@ -558,7 +558,6 @@ public class MealLogServiceImpl implements MealLogService {
         mealTypeDist.put("BREAKFAST", 0L);
         mealTypeDist.put("LUNCH", 0L);
         mealTypeDist.put("DINNER", 0L);
-        mealTypeDist.put("SNACK", 0L);
         List<Object[]> rawMealTypes = mealLogRepository.countByMealType();
         if (rawMealTypes != null) {
             for (Object[] row : rawMealTypes) {

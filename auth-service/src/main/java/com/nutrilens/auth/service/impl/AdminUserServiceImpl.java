@@ -144,7 +144,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         Map<String, Long> goalDist = new LinkedHashMap<>();
         goalDist.put("LOSE_WEIGHT", 0L);
         goalDist.put("MAINTAIN", 0L);
-        goalDist.put("GAIN_MUSCLE", 0L);
+        goalDist.put("GAIN_WEIGHT", 0L);
 
         Map<String, Long> dailyRegs = new LinkedHashMap<>();
         for (int i = 0; i < safeDays; i++) {

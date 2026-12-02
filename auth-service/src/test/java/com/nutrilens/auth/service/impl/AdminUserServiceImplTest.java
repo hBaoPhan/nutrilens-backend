@@ -93,7 +93,7 @@ class AdminUserServiceImplTest {
                 .build();
         User u2 = User.builder()
                 .id(2L).username("u2").role("ROLE_ADMIN").isActive(false)
-                .fitnessGoal("GAIN_MUSCLE")
+                .fitnessGoal("GAIN_WEIGHT")
                 .healthConditions("tiểu đường, không")
                 .allergies("Hải sản, Đậu phộng")
                 .createdAt(LocalDateTime.now().minusDays(20))
@@ -107,7 +107,7 @@ class AdminUserServiceImplTest {
         assertEquals(1L, summary.getLockedUsers());
         assertEquals(1L, summary.getNewUsersLast7Days());
         assertEquals(1L, summary.getFitnessGoalDistribution().get("LOSE_WEIGHT"));
-        assertEquals(1L, summary.getFitnessGoalDistribution().get("GAIN_MUSCLE"));
+        assertEquals(1L, summary.getFitnessGoalDistribution().get("GAIN_WEIGHT"));
         assertEquals(2L, summary.getTopHealthConditions().get(0).getCount());
         assertEquals(2L, summary.getTopAllergies().get(0).getCount());
     }
