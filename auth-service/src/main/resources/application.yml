@@ -44,6 +44,10 @@ spring:
 nutrilens:
   kafka:
     enabled: ${KAFKA_ENABLED:true}
+  auth:
+    refresh-cleanup:
+      cron: ${REFRESH_CLEANUP_CRON:0 0 3 * * *}
+      grace-days: ${REFRESH_CLEANUP_GRACE_DAYS:7}
 
 eureka:
   client:
