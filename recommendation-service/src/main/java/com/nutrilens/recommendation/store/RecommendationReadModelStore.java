@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nutrilens.common.dto.response.FoodItemDTO;
 import com.nutrilens.common.dto.response.UserSummaryDTO;
+import com.nutrilens.recommendation.dto.MealRecommendationResponseDTO;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -33,6 +34,7 @@ public class RecommendationReadModelStore {
     private static final String KEY_RECENT_FOODS_PREFIX = "rec:recent-foods:";
     private static final String KEY_FOOD_CATALOG = "rec:foods-catalog";
     private static final String KEY_PROCESSED_EVENT_PREFIX = "rec:processed-event:";
+    private static final String KEY_NEXT_MEAL_PREFIX = "rec:next-meal:";
     public static final String KEY_SHARED_CATALOG_VERSION = "nutrilens:catalog:version";
 
     private static final int MAX_RECENT_FOODS = 5;
@@ -232,6 +234,69 @@ public class RecommendationReadModelStore {
         } catch (Exception ex) {
             log.warn("[REC STORE] Failed to evict food catalog cache: {}", ex.getMessage());
         }
+    }
+
+    public Optional<MealRecommendationResponseDTO> getCachedNextMealRecommendation(String username, String cacheSignature) {
+        if (redisTemplate == null || username == null || cacheSignature == null) {
+            return Optional.empty();
+        }
+        try {
+            String json = redisTemplate.opsForValue().get(nextMealKey(username, cacheSignature));
+            if (json == null || json.isBlank()) {
+                return Optional.empty();
+            }
+            return Optional.of(objectMapper.readValue(json, MealRecommendationResponseDTO.class));
+        } catch (Exception ex) {
+            log.debug("[REC STORE] Next-meal cache miss/error for '{}': {}", username, ex.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    public void saveCachedNextMealRecommendation(String username, String cacheSignature, MealRecommendationResponseDTO dto) {
+        if (redisTemplate == null || username == null || cacheSignature == null || dto == null) {
+            return;
+        }
+        try {
+            redisTemplate.opsForValue().set(
+                    nextMealKey(username, cacheSignature),
+                    objectMapper.writeValueAsString(dto),
+                    Duration.ofMinutes(15)
+            );
+        } catch (Exception ex) {
+            log.warn("[REC STORE] Failed to cache next-meal recommendation for '{}': {}", username, ex.getMessage());
+        }
+    }
+
+    public void evictUserRecommendationCache(String username) {
+        if (redisTemplate == null || username == null || username.isBlank()) {
+            return;
+        }
+        try {
+            Set<String> keys = redisTemplate.keys(KEY_NEXT_MEAL_PREFIX + username.trim().toLowerCase() + ":*");
+            if (keys != null && !keys.isEmpty()) {
+                redisTemplate.delete(keys);
+            }
+        } catch (Exception ex) {
+            log.warn("[REC STORE] Failed to evict next-meal cache for '{}': {}", username, ex.getMessage());
+        }
+    }
+
+    public void evictAllRecommendationCaches() {
+        if (redisTemplate == null) {
+            return;
+        }
+        try {
+            Set<String> keys = redisTemplate.keys(KEY_NEXT_MEAL_PREFIX + "*");
+            if (keys != null && !keys.isEmpty()) {
+                redisTemplate.delete(keys);
+            }
+        } catch (Exception ex) {
+            log.warn("[REC STORE] Failed to evict all next-meal caches: {}", ex.getMessage());
+        }
+    }
+
+    private String nextMealKey(String username, String cacheSignature) {
+        return KEY_NEXT_MEAL_PREFIX + username.trim().toLowerCase() + ":" + cacheSignature;
     }
 
     private String kcalKey(String username, String logDate) {

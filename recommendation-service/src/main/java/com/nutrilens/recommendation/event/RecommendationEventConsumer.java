@@ -34,6 +34,7 @@ public class RecommendationEventConsumer {
         if ("CREATED".equalsIgnoreCase(event.getAction()) && event.getFoodCodes() != null && !event.getFoodCodes().isEmpty()) {
             readModelStore.recordRecentFoodCodes(event.getUsername(), event.getFoodCodes());
         }
+        readModelStore.evictUserRecommendationCache(event.getUsername());
         log.info("[REC CONSUMER] Synced meal event action={} user='{}' todayKcal={}",
                 event.getAction(), event.getUsername(), event.getTodayTotalKcal());
     }
@@ -75,6 +76,7 @@ public class RecommendationEventConsumer {
                 .allergies(event.getAllergies() != null ? event.getAllergies() : "")
                 .build();
         readModelStore.saveUserSummary(summary);
+        readModelStore.evictUserRecommendationCache(event.getUsername());
         log.info("[REC CONSUMER] Synced profile event user='{}' goal={} kcalGoal={}",
                 event.getUsername(), event.getFitnessGoal(), event.getDailyCalorieGoal());
     }
@@ -88,6 +90,7 @@ public class RecommendationEventConsumer {
             return;
         }
         readModelStore.evictFoodCatalog();
+        readModelStore.evictAllRecommendationCaches();
         log.info("[REC CONSUMER] Evicted food catalog read-model after action={} code='{}'",
                 event.getAction(), event.getFoodCode());
     }

@@ -24,5 +24,6 @@ public class MealRecommendationResponseDTO {
     private String status; // "ON_TRACK", "DEFICIT", "SURPLUS"
     private String healthGoal;
     private String aiAdvice;
+    private String modelSource;
     private List<FoodItemDTO> candidateDishes;
 }

@@ -35,6 +35,8 @@ spring:
 nutrilens:
   kafka:
     enabled: ${KAFKA_ENABLED:true}
+  ai:
+    service-url: ${AI_SERVICE_URL:http://localhost:8000}
 
 eureka:
   client:
@@ -59,6 +61,11 @@ resilience4j:
         minimumNumberOfCalls: 5
         failureRateThreshold: 50
         waitDurationInOpenState: 10000ms
+      aiService:
+        slidingWindowSize: 6
+        minimumNumberOfCalls: 3
+        failureRateThreshold: 50
+        waitDurationInOpenState: 20000ms
 
 security:
   internal-token: ${INTERNAL_SERVICE_SECRET}
