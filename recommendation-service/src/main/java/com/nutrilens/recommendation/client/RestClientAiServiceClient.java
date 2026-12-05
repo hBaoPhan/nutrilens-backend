@@ -32,6 +32,7 @@ public class RestClientAiServiceClient implements AiServiceClient {
                 .body(RagRecommendationResponseDTO.class);
 
         if (response == null || response.getAiReasoningSummary() == null || response.getAiReasoningSummary().isBlank()) {
+            log.warn("[RECOMMENDATION -> AI] RAG endpoint returned empty reasoning summary; falling back to local clinical rules");
             return Optional.empty();
         }
         return Optional.of(response);

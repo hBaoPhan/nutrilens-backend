@@ -140,8 +140,10 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
             Optional<MealRecommendationResponseDTO> cached =
                     readModelStore.getCachedNextMealRecommendation(cleanUser, cacheSignature);
             if (cached.isPresent()) {
-                log.debug("[RECOMMENDATION SERVICE] Served cached recommendation for '{}' ({})", cleanUser, cached.get().getModelSource());
-                return cached.get();
+                MealRecommendationResponseDTO hit = cached.get();
+                log.info("[RECOMMENDATION][CACHE-HIT] user='{}' | source={} | dish='{}' ({}) | slot={} (served from Redis, skipped live RAG)",
+                        cleanUser, hit.getModelSource(), hit.getRecommendedDish(), hit.getFoodCode(), searchCategory);
+                return hit;
             }
         }
 
@@ -199,7 +201,12 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
                     cleanUser, user, goal, targetKcal, consumedKcal, remainingKcal,
                     searchCategory, recentCodesList, healthConditions, allergies, candidatePool
             );
+            log.info("[RECOMMENDATION][RAG-CALL] Calling ai-service RAG recommender | user='{}' | slot={} | candidates={} | allergies={} | health={}",
+                    cleanUser, searchCategory, candidatePool.size(), allergies, healthConditions);
+            long ragStartMs = System.currentTimeMillis();
             Optional<RagRecommendationResponseDTO> ragOpt = aiServiceClient.suggestNextMeal(ragReq);
+            long elapsedMs = System.currentTimeMillis() - ragStartMs;
+
             if (ragOpt.isPresent()) {
                 RagRecommendationResponseDTO ragResp = ragOpt.get();
                 if (ragResp.getAiReasoningSummary() != null && !ragResp.getAiReasoningSummary().isBlank()) {
@@ -219,8 +226,19 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
                         dishName = topAiDish.getDisplayName();
                     }
                 }
-                log.info("[RECOMMENDATION SERVICE] Enriched next-meal via {} -> topDish='{}'", modelSource, dishName);
+                log.info("[RECOMMENDATION][RAG-USED] user='{}' | source={} | dish='{}' ({}) | elapsed={}ms",
+                        cleanUser, modelSource, dishName, foodCode, elapsedMs);
+            } else {
+                log.warn("[RECOMMENDATION][FALLBACK] AI RAG unavailable -> using {} | user='{}' | dish='{}' ({}) | elapsed={}ms",
+                        modelSource, cleanUser, dishName, foodCode, elapsedMs);
             }
+        } else {
+            log.info("[RECOMMENDATION][LOCAL-RULE] Skipped AI RAG (clientConfigured={}, candidates={}) -> using {} | user='{}' | dish='{}'",
+                    aiServiceClient != null,
+                    candidatePool != null ? candidatePool.size() : 0,
+                    modelSource,
+                    cleanUser,
+                    dishName);
         }
 
         List<FoodItemDTO> candidates = (candidatePool != null)
