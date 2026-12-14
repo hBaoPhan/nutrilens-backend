@@ -107,40 +107,96 @@ public class NutritionEngineServiceImpl implements NutritionEngineService {
         List<ComponentNutritionResultDTO> components = new ArrayList<>();
 
         for (VolumetricComponentItemDTO comp : request.getComponents()) {
-            FoodDensity food = foodDensityRepository.findByFoodCodeAndIsActiveTrue(comp.getFoodCode())
-                    .orElseThrow(() -> new EntityNotFoundException("Food component not found: " + comp.getFoodCode()));
+            String normalizedCode = comp.getFoodCode() != null ? comp.getFoodCode().trim().toUpperCase() : "";
+            FoodDensity food = foodDensityRepository.findByFoodCodeAndIsActiveTrue(normalizedCode).orElse(null);
 
             BigDecimal effVol = comp.getVolumeCm3()
                     .multiply(comp.getPortionRatio() != null ? comp.getPortionRatio() : BigDecimal.ONE)
                     .setScale(2, RoundingMode.HALF_UP);
 
-            BigDecimal weight = effVol.multiply(food.getDensityGramsPerCm3()).setScale(2, RoundingMode.HALF_UP);
-            BigDecimal factor = weight.divide(BigDecimal.valueOf(100), 4, RoundingMode.HALF_UP);
+            if (food != null) {
+                BigDecimal weight = effVol.multiply(food.getDensityGramsPerCm3()).setScale(2, RoundingMode.HALF_UP);
+                BigDecimal factor = weight.divide(BigDecimal.valueOf(100), 4, RoundingMode.HALF_UP);
 
-            BigDecimal kcal = food.getKcalPer100g().multiply(factor).setScale(1, RoundingMode.HALF_UP);
-            BigDecimal p = food.getProteinPer100g().multiply(factor).setScale(2, RoundingMode.HALF_UP);
-            BigDecimal c = food.getCarbPer100g().multiply(factor).setScale(2, RoundingMode.HALF_UP);
-            BigDecimal f = food.getFatPer100g().multiply(factor).setScale(2, RoundingMode.HALF_UP);
+                BigDecimal kcal = food.getKcalPer100g().multiply(factor).setScale(1, RoundingMode.HALF_UP);
+                BigDecimal p = food.getProteinPer100g().multiply(factor).setScale(2, RoundingMode.HALF_UP);
+                BigDecimal c = food.getCarbPer100g().multiply(factor).setScale(2, RoundingMode.HALF_UP);
+                BigDecimal f = food.getFatPer100g().multiply(factor).setScale(2, RoundingMode.HALF_UP);
 
-            totalVolume = totalVolume.add(effVol);
-            totalWeight = totalWeight.add(weight);
-            totalKcal = totalKcal.add(kcal);
-            totalP = totalP.add(p);
-            totalC = totalC.add(c);
-            totalF = totalF.add(f);
+                totalVolume = totalVolume.add(effVol);
+                totalWeight = totalWeight.add(weight);
+                totalKcal = totalKcal.add(kcal);
+                totalP = totalP.add(p);
+                totalC = totalC.add(c);
+                totalF = totalF.add(f);
 
-            components.add(ComponentNutritionResultDTO.builder()
-                    .foodCode(food.getFoodCode())
-                    .displayName(food.getDisplayName())
-                    .foodType(food.getFoodType())
-                    .emoji(food.getEmoji())
-                    .effectiveVolumeCm3(effVol)
-                    .estimatedWeightGrams(weight)
-                    .caloriesKcal(kcal)
-                    .proteinGrams(p)
-                    .carbGrams(c)
-                    .fatGrams(f)
-                    .build());
+                String catalogSource = (comp.getInlineNutrition() != null
+                        && "GEMINI_CATALOG".equalsIgnoreCase(comp.getInlineNutrition().getRecognitionSource()))
+                        ? "GEMINI_CATALOG"
+                        : "YOLO_CATALOG";
+
+                components.add(ComponentNutritionResultDTO.builder()
+                        .foodCode(food.getFoodCode())
+                        .displayName(food.getDisplayName())
+                        .foodType(food.getFoodType())
+                        .emoji(food.getEmoji())
+                        .effectiveVolumeCm3(effVol)
+                        .estimatedWeightGrams(weight)
+                        .caloriesKcal(kcal)
+                        .proteinGrams(p)
+                        .carbGrams(c)
+                        .fatGrams(f)
+                        .recognitionSource(catalogSource)
+                        .externalDish(Boolean.FALSE)
+                        .build());
+            } else if (comp.getInlineNutrition() != null
+                    && (normalizedCode.startsWith("CUSTOM_") || normalizedCode.startsWith("AI_"))) {
+                InlineNutritionDTO inline = comp.getInlineNutrition();
+                BigDecimal density = inline.getDensityGramsPerCm3() != null
+                        ? inline.getDensityGramsPerCm3()
+                        : BigDecimal.ONE;
+                BigDecimal weight = effVol.multiply(density).setScale(2, RoundingMode.HALF_UP);
+                BigDecimal factor = weight.divide(BigDecimal.valueOf(100), 4, RoundingMode.HALF_UP);
+
+                BigDecimal kcal100 = inline.getKcalPer100g() != null ? inline.getKcalPer100g() : BigDecimal.ZERO;
+                BigDecimal p100 = inline.getProteinPer100g() != null ? inline.getProteinPer100g() : BigDecimal.ZERO;
+                BigDecimal c100 = inline.getCarbPer100g() != null ? inline.getCarbPer100g() : BigDecimal.ZERO;
+                BigDecimal f100 = inline.getFatPer100g() != null ? inline.getFatPer100g() : BigDecimal.ZERO;
+
+                BigDecimal kcal = kcal100.multiply(factor).setScale(1, RoundingMode.HALF_UP);
+                BigDecimal p = p100.multiply(factor).setScale(2, RoundingMode.HALF_UP);
+                BigDecimal c = c100.multiply(factor).setScale(2, RoundingMode.HALF_UP);
+                BigDecimal f = f100.multiply(factor).setScale(2, RoundingMode.HALF_UP);
+
+                totalVolume = totalVolume.add(effVol);
+                totalWeight = totalWeight.add(weight);
+                totalKcal = totalKcal.add(kcal);
+                totalP = totalP.add(p);
+                totalC = totalC.add(c);
+                totalF = totalF.add(f);
+
+                String safeDisplayName = sanitizeInlineDisplayName(inline.getDisplayName(), normalizedCode);
+                String safeFoodType = (inline.getFoodType() != null && !inline.getFoodType().isBlank())
+                        ? inline.getFoodType().trim().toUpperCase()
+                        : "COMPOSITE_DISH";
+
+                components.add(ComponentNutritionResultDTO.builder()
+                        .foodCode(normalizedCode)
+                        .displayName(safeDisplayName)
+                        .foodType(safeFoodType)
+                        .emoji("✨")
+                        .effectiveVolumeCm3(effVol)
+                        .estimatedWeightGrams(weight)
+                        .caloriesKcal(kcal)
+                        .proteinGrams(p)
+                        .carbGrams(c)
+                        .fatGrams(f)
+                        .recognitionSource("GEMINI_EXTERNAL")
+                        .externalDish(Boolean.TRUE)
+                        .build());
+            } else {
+                throw new EntityNotFoundException("Food component not found: " + comp.getFoodCode());
+            }
         }
 
         int runningMins = computeExerciseDuration(totalKcal, RUNNING_MET, request.getUserWeightKg());
@@ -187,6 +243,21 @@ public class NutritionEngineServiceImpl implements NutritionEngineService {
                 "totalFoods", foodDensityRepository.countByIsActiveTrue(),
                 "totalTips", nutritionTipRepository.countByIsActiveTrue()
         );
+    }
+
+    private static String sanitizeInlineDisplayName(String raw, String fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        String cleaned = raw.replaceAll("(?is)<(script|style)\\b[^>]*>.*?</\\1>", " ")
+                .replaceAll("<[^>]+>", "")
+                .replaceAll("[\\p{Cntrl}]", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (cleaned.isEmpty()) {
+            return fallback;
+        }
+        return cleaned.length() > 120 ? cleaned.substring(0, 120) : cleaned;
     }
 
     private int computeExerciseDuration(BigDecimal calories, BigDecimal met, BigDecimal userWeightKg) {

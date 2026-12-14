@@ -4,6 +4,7 @@ import com.nutrilens.common.exception.ForbiddenException;
 import com.nutrilens.common.security.SecurityHeaderUtils;
 import com.nutrilens.meal.dto.AdminSystemStatsResponseDTO;
 import com.nutrilens.meal.dto.CreateMealLogRequestDTO;
+import com.nutrilens.meal.dto.ExternalFoodDiscoveryDTO;
 import com.nutrilens.meal.dto.MealLogResponseDTO;
 import com.nutrilens.meal.dto.UpdateMealLogRequestDTO;
 import com.nutrilens.meal.service.MealLogService;
@@ -159,5 +160,13 @@ public class MealLogController {
                 ? mealLogService.getAdminSystemStats(days)
                 : mealLogService.getAdminSystemStats();
         return ResponseEntity.ok(stats);
+    }
+
+    @GetMapping("/api/v1/admin/stats/external-foods")
+    public ResponseEntity<List<ExternalFoodDiscoveryDTO>> getExternalFoodDiscoveries(
+            @RequestParam(defaultValue = "20") int limit,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_ROLE, required = false) String gatewayRole) {
+        SecurityHeaderUtils.requireRole(gatewayRole, SecurityHeaderUtils.ROLE_ADMIN);
+        return ResponseEntity.ok(mealLogService.getExternalFoodDiscoveries(limit));
     }
 }

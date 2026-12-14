@@ -22,4 +22,6 @@ public class ComponentNutritionResultDTO {
     private BigDecimal proteinGrams;
     private BigDecimal carbGrams;
     private BigDecimal fatGrams;
+    private String recognitionSource;
+    private Boolean externalDish;
 }

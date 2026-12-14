@@ -28,7 +28,7 @@ public class MealItem {
     @JsonIgnoreProperties("items")
     private MealLog mealLog;
 
-    @Column(name = "food_density_id", nullable = false)
+    @Column(name = "food_density_id", nullable = true)
     private Long foodDensityId;
 
     @Column(name = "food_code", nullable = false, length = 50)
@@ -65,6 +65,14 @@ public class MealItem {
     @Column(name = "confidence_score", precision = 4, scale = 3)
     @Builder.Default
     private BigDecimal confidenceScore = new BigDecimal("0.950");
+
+    @Column(name = "recognition_source", nullable = false, length = 32)
+    @Builder.Default
+    private String recognitionSource = "YOLO_CATALOG";
+
+    @Column(name = "is_ai_estimated", nullable = false)
+    @Builder.Default
+    private Boolean aiEstimated = Boolean.FALSE;
 
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)

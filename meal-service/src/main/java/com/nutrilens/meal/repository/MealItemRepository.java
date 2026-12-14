@@ -21,4 +21,14 @@ public interface MealItemRepository extends JpaRepository<MealItem, Long> {
     @Query("SELECT mi.foodCode, mi.foodName, COUNT(mi), COALESCE(AVG(mi.calculatedKcal), 0), COALESCE(AVG(mi.estimatedWeightG), 0) " +
            "FROM MealItem mi GROUP BY mi.foodCode, mi.foodName ORDER BY COUNT(mi) DESC")
     List<Object[]> findTopScannedFoods(Pageable pageable);
+
+    @Query("SELECT mi.foodCode, mi.foodName, COUNT(mi), COUNT(DISTINCT ml.username), " +
+           "COALESCE(AVG(mi.calculatedKcal), 0), COALESCE(AVG(mi.estimatedWeightG), 0), " +
+           "COALESCE(AVG(mi.effectiveVolumeCm3), 0), COALESCE(AVG(mi.proteinG), 0), " +
+           "COALESCE(AVG(mi.carbG), 0), COALESCE(AVG(mi.fatG), 0), MAX(mi.createdAt) " +
+           "FROM MealItem mi JOIN mi.mealLog ml " +
+           "WHERE mi.foodDensityId IS NULL OR mi.recognitionSource = 'GEMINI_EXTERNAL' OR mi.aiEstimated = true " +
+           "GROUP BY mi.foodCode, mi.foodName " +
+           "ORDER BY COUNT(mi) DESC, MAX(mi.createdAt) DESC")
+    List<Object[]> findExternalFoodDiscoveries(Pageable pageable);
 }

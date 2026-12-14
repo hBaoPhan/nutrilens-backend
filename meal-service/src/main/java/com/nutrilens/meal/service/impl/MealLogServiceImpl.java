@@ -13,6 +13,7 @@ import com.nutrilens.meal.client.NutritionServiceClient;
 import com.nutrilens.meal.dto.AdminSystemStatsResponseDTO;
 import com.nutrilens.meal.dto.CreateMealItemRequestDTO;
 import com.nutrilens.meal.dto.CreateMealLogRequestDTO;
+import com.nutrilens.meal.dto.ExternalFoodDiscoveryDTO;
 import com.nutrilens.meal.dto.MealItemResponseDTO;
 import com.nutrilens.meal.dto.MealLogResponseDTO;
 import com.nutrilens.meal.dto.UpdateMealLogRequestDTO;
@@ -303,14 +304,23 @@ public class MealLogServiceImpl implements MealLogService {
                 String code = itemDto.getFoodCode() != null ? itemDto.getFoodCode().trim().toUpperCase() : "UNKNOWN";
                 FoodItemDTO canonicalFood = foodCatalogByCode.get(code);
 
-                Long foodDensityId = (canonicalFood != null && canonicalFood.getId() != null) ? canonicalFood.getId() : 1L;
+                Long foodDensityId = (canonicalFood != null && canonicalFood.getId() != null)
+                        ? canonicalFood.getId()
+                        : null;
+                boolean isExternal = (canonicalFood == null);
+                String recognitionSource = normalizeRecognitionSource(
+                        itemDto.getRecognitionSource(),
+                        isExternal ? "GEMINI_EXTERNAL" : "YOLO_CATALOG"
+                );
+                boolean aiEstimated = isExternal
+                        || Boolean.TRUE.equals(itemDto.getAiEstimated())
+                        || "GEMINI_EXTERNAL".equals(recognitionSource);
+
                 String foodName = itemDto.getFoodName();
                 if ((foodName == null || foodName.isBlank()) && canonicalFood != null) {
                     foodName = canonicalFood.getDisplayName();
                 }
-                if (foodName == null || foodName.isBlank()) {
-                    foodName = code;
-                }
+                foodName = sanitizeFoodName(foodName, code);
 
                 BigDecimal rawVol = itemDto.getRawVolumeCm3() != null ? itemDto.getRawVolumeCm3() : BigDecimal.ZERO;
                 BigDecimal portionRatio = itemDto.getPortionRatio() != null ? itemDto.getPortionRatio() : BigDecimal.ONE;
@@ -365,6 +375,8 @@ public class MealLogServiceImpl implements MealLogService {
                         .carbG(carb)
                         .fatG(fat)
                         .confidenceScore(itemDto.getConfidenceScore() != null ? itemDto.getConfidenceScore() : new BigDecimal("0.950"))
+                        .recognitionSource(recognitionSource)
+                        .aiEstimated(aiEstimated)
                         .build());
             }
 
@@ -802,6 +814,8 @@ public class MealLogServiceImpl implements MealLogService {
                     .carbG(item.getCarbG())
                     .fatG(item.getFatG())
                     .confidenceScore(item.getConfidenceScore())
+                    .recognitionSource(item.getRecognitionSource() != null ? item.getRecognitionSource() : "YOLO_CATALOG")
+                    .aiEstimated(Boolean.TRUE.equals(item.getAiEstimated()))
                     .build();
         }).collect(Collectors.toList());
 
@@ -839,6 +853,125 @@ public class MealLogServiceImpl implements MealLogService {
                 .walkingMinutesNeeded(walkMins)
                 .items(itemDTOs)
                 .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ExternalFoodDiscoveryDTO> getExternalFoodDiscoveries(int limit) {
+        int safeLimit = Math.min(50, Math.max(1, limit));
+        List<Object[]> rows = mealItemRepository.findExternalFoodDiscoveries(PageRequest.of(0, safeLimit));
+        if (rows == null || rows.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        // Batch-check which discovered food codes (raw or without CUSTOM_ prefix) already exist in canonical catalog
+        List<String> lookupCodes = new ArrayList<>();
+        for (Object[] r : rows) {
+            if (r[0] == null) continue;
+            String rawCode = r[0].toString().trim().toUpperCase();
+            if (!rawCode.isEmpty()) {
+                lookupCodes.add(rawCode);
+                if (rawCode.startsWith("CUSTOM_")) {
+                    lookupCodes.add(rawCode.substring("CUSTOM_".length()));
+                } else if (rawCode.startsWith("AI_")) {
+                    lookupCodes.add(rawCode.substring("AI_".length()));
+                }
+            }
+        }
+
+        Set<String> existingCatalogCodes = new HashSet<>();
+        if (!lookupCodes.isEmpty()) {
+            try {
+                List<FoodItemDTO> existing = nutritionServiceClient.getFoodsByCodes(lookupCodes);
+                if (existing != null) {
+                    existing.stream()
+                            .filter(Objects::nonNull)
+                            .map(FoodItemDTO::getFoodCode)
+                            .filter(Objects::nonNull)
+                            .map(c -> c.trim().toUpperCase())
+                            .forEach(existingCatalogCodes::add);
+                }
+            } catch (Exception ex) {
+                log.warn("[MEAL SERVICE] Could not verify catalog overlap for external food discoveries: {}", ex.getMessage());
+            }
+        }
+
+        List<ExternalFoodDiscoveryDTO> result = new ArrayList<>();
+        for (Object[] r : rows) {
+            String rawCode = r[0] != null ? r[0].toString().trim().toUpperCase() : "CUSTOM_UNKNOWN";
+            String displayName = r[1] != null ? r[1].toString().trim() : rawCode;
+            long scanCount = r[2] instanceof Number n ? n.longValue() : 0L;
+            long uniqueUsers = r[3] instanceof Number n ? n.longValue() : 0L;
+            BigDecimal avgKcal = toScaledDecimal(r[4], 1);
+            BigDecimal avgWeight = toScaledDecimal(r[5], 1);
+            BigDecimal avgVol = toScaledDecimal(r[6], 1);
+            BigDecimal avgP = toScaledDecimal(r[7], 2);
+            BigDecimal avgC = toScaledDecimal(r[8], 2);
+            BigDecimal avgF = toScaledDecimal(r[9], 2);
+            LocalDateTime lastScanned = r[10] instanceof LocalDateTime ldt ? ldt : null;
+
+            BigDecimal divisor100 = avgWeight.compareTo(BigDecimal.ZERO) > 0
+                    ? avgWeight
+                    : BigDecimal.valueOf(100);
+            BigDecimal kcal100 = avgKcal.multiply(BigDecimal.valueOf(100))
+                    .divide(divisor100, 1, RoundingMode.HALF_UP);
+            BigDecimal p100 = avgP.multiply(BigDecimal.valueOf(100))
+                    .divide(divisor100, 2, RoundingMode.HALF_UP);
+            BigDecimal c100 = avgC.multiply(BigDecimal.valueOf(100))
+                    .divide(divisor100, 2, RoundingMode.HALF_UP);
+            BigDecimal f100 = avgF.multiply(BigDecimal.valueOf(100))
+                    .divide(divisor100, 2, RoundingMode.HALF_UP);
+            BigDecimal density = (avgVol.compareTo(BigDecimal.ZERO) > 0 && avgWeight.compareTo(BigDecimal.ZERO) > 0)
+                    ? avgWeight.divide(avgVol, 3, RoundingMode.HALF_UP)
+                        .max(new BigDecimal("0.250"))
+                        .min(new BigDecimal("1.500"))
+                    : BigDecimal.ONE;
+
+            String strippedCode = rawCode.startsWith("CUSTOM_")
+                    ? rawCode.substring("CUSTOM_".length())
+                    : (rawCode.startsWith("AI_") ? rawCode.substring("AI_".length()) : rawCode);
+            boolean alreadyInCatalog = existingCatalogCodes.contains(rawCode)
+                    || existingCatalogCodes.contains(strippedCode);
+
+            result.add(ExternalFoodDiscoveryDTO.builder()
+                    .foodCode(rawCode)
+                    .suggestedDisplayName(displayName)
+                    .scanCount(scanCount)
+                    .uniqueUsersCount(uniqueUsers)
+                    .avgKcal(avgKcal)
+                    .avgWeightG(avgWeight)
+                    .avgVolumeCm3(avgVol)
+                    .avgDensityGramsPerCm3(density)
+                    .avgKcalPer100g(kcal100.min(new BigDecimal("900.0")))
+                    .avgProteinPer100g(p100.min(new BigDecimal("100.00")))
+                    .avgCarbPer100g(c100.min(new BigDecimal("100.00")))
+                    .avgFatPer100g(f100.min(new BigDecimal("100.00")))
+                    .lastScannedAt(lastScanned)
+                    .alreadyInCatalog(alreadyInCatalog)
+                    .build());
+        }
+
+        return result;
+    }
+
+    private static String normalizeRecognitionSource(String raw, String fallback) {
+        if (raw == null || raw.isBlank()) return fallback;
+        String upper = raw.trim().toUpperCase();
+        return switch (upper) {
+            case "YOLO_CATALOG", "GEMINI_CATALOG", "GEMINI_EXTERNAL", "USER_CUSTOM" -> upper;
+            default -> fallback;
+        };
+    }
+
+    private static String sanitizeFoodName(String raw, String fallback) {
+        if (raw == null || raw.isBlank()) return fallback;
+        String cleaned = raw.replaceAll("(?is)<(script|style)\\b[^>]*>.*?</\\1>", " ")
+                .replaceAll("<[^>]+>", "")
+                .replaceAll("[\\p{Cntrl}]", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (cleaned.isEmpty()) return fallback;
+        return cleaned.length() > 120 ? cleaned.substring(0, 120) : cleaned;
     }
 
     private int computeBurnMinutes(BigDecimal calories, BigDecimal met, BigDecimal userWeight) {

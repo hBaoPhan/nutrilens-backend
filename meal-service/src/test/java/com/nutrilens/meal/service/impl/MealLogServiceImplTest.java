@@ -9,6 +9,7 @@ import com.nutrilens.meal.client.NutritionServiceClient;
 import com.nutrilens.meal.dto.AdminSystemStatsResponseDTO;
 import com.nutrilens.meal.dto.CreateMealItemRequestDTO;
 import com.nutrilens.meal.dto.CreateMealLogRequestDTO;
+import com.nutrilens.meal.dto.ExternalFoodDiscoveryDTO;
 import com.nutrilens.meal.dto.MealLogResponseDTO;
 import com.nutrilens.meal.entity.MealLog;
 import com.nutrilens.meal.repository.MealItemRepository;
@@ -24,7 +25,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.*;
@@ -148,5 +149,64 @@ class MealLogServiceImplTest {
         assertEquals(1, stats.getTopScannedFoods().size());
         assertEquals("VIET_PHO_BO", stats.getTopScannedFoods().get(0).getFoodCode());
         assertEquals("UP", stats.getSpringBootStatus());
+    }
+
+    @Test
+    void createMealLog_savesExternalGeminiDishWithNullFoodDensityIdAndSanitizedName() {
+        when(authServiceClient.getUserSummary("baophan"))
+                .thenReturn(UserSummaryDTO.builder().id(2L).username("baophan").build());
+        when(nutritionServiceClient.getFoodsByCodes(anyList())).thenReturn(List.of());
+        when(mealLogRepository.save(any(MealLog.class))).thenAnswer(inv -> {
+            MealLog m = inv.getArgument(0);
+            if (m.getId() == null) m.setId(22L);
+            return m;
+        });
+        when(mealItemRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
+
+        CreateMealItemRequestDTO externalItem = CreateMealItemRequestDTO.builder()
+                .foodCode("CUSTOM_BUN_RIEU")
+                .foodName("<script>alert(1)</script>Bún Riêu Cua")
+                .rawVolumeCm3(new BigDecimal("420.00"))
+                .effectiveVolumeCm3(new BigDecimal("420.00"))
+                .estimatedWeightG(new BigDecimal("400.00"))
+                .calculatedKcal(new BigDecimal("480.00"))
+                .proteinG(new BigDecimal("28.00"))
+                .carbG(new BigDecimal("55.00"))
+                .fatG(new BigDecimal("14.00"))
+                .recognitionSource("GEMINI_EXTERNAL")
+                .aiEstimated(true)
+                .build();
+
+        CreateMealLogRequestDTO req = CreateMealLogRequestDTO.builder()
+                .username("baophan")
+                .mealType("LUNCH")
+                .totalKcal(new BigDecimal("480.00"))
+                .items(List.of(externalItem))
+                .build();
+
+        MealLogResponseDTO result = service.createMealLog(req);
+
+        assertNull(result.getItems().get(0).getFoodDensityId());
+        assertEquals("Bún Riêu Cua", result.getItems().get(0).getFoodName());
+        assertEquals("GEMINI_EXTERNAL", result.getItems().get(0).getRecognitionSource());
+        assertEquals(Boolean.TRUE, result.getItems().get(0).getAiEstimated());
+    }
+
+    @Test
+    void getExternalFoodDiscoveries_aggregatesPer100gAndChecksCatalogOverlap() {
+        LocalDateTime now = LocalDateTime.now();
+        when(mealItemRepository.findExternalFoodDiscoveries(any())).thenReturn(List.<Object[]>of(
+                new Object[]{"CUSTOM_BUN_RIEU", "Bún Riêu Cua", 6L, 4L, 480.0, 400.0, 420.0, 28.0, 56.0, 12.0, now}
+        ));
+        when(nutritionServiceClient.getFoodsByCodes(anyList())).thenReturn(List.of());
+
+        List<ExternalFoodDiscoveryDTO> discoveries = service.getExternalFoodDiscoveries(10);
+
+        assertEquals(1, discoveries.size());
+        assertEquals("CUSTOM_BUN_RIEU", discoveries.get(0).getFoodCode());
+        assertEquals(6L, discoveries.get(0).getScanCount());
+        assertEquals(4L, discoveries.get(0).getUniqueUsersCount());
+        assertEquals(0, new BigDecimal("120.0").compareTo(discoveries.get(0).getAvgKcalPer100g()));
+        assertFalse(discoveries.get(0).isAlreadyInCatalog());
     }
 }

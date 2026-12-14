@@ -1,5 +1,6 @@
 package com.nutrilens.nutrition.dto;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
@@ -30,4 +31,7 @@ public class VolumetricComponentItemDTO {
     @DecimalMax(value = "1.00", message = "Portion ratio cannot exceed 100%")
     @Builder.Default
     private BigDecimal portionRatio = BigDecimal.ONE;
+
+    @Valid
+    private InlineNutritionDTO inlineNutrition;
 }

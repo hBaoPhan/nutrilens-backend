@@ -2,6 +2,7 @@ package com.nutrilens.meal.service;
 
 import com.nutrilens.meal.dto.AdminSystemStatsResponseDTO;
 import com.nutrilens.meal.dto.CreateMealLogRequestDTO;
+import com.nutrilens.meal.dto.ExternalFoodDiscoveryDTO;
 import com.nutrilens.meal.dto.MealLogResponseDTO;
 import com.nutrilens.meal.dto.UpdateMealLogRequestDTO;
 import org.springframework.data.domain.Page;
@@ -22,4 +23,5 @@ public interface MealLogService {
     BigDecimal getTodayCalories(String username);
     AdminSystemStatsResponseDTO getAdminSystemStats();
     AdminSystemStatsResponseDTO getAdminSystemStats(int days);
+    List<ExternalFoodDiscoveryDTO> getExternalFoodDiscoveries(int limit);
 }

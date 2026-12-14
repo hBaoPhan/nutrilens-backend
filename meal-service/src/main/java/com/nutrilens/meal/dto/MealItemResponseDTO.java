@@ -30,4 +30,6 @@ public class MealItemResponseDTO {
     private BigDecimal carbG;
     private BigDecimal fatG;
     private BigDecimal confidenceScore;
+    private String recognitionSource;
+    private Boolean aiEstimated;
 }
