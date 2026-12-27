@@ -34,4 +34,6 @@ public class AuthResponseDTO {
     private String fitnessGoal;
     private String healthConditions;
     private String allergies;
+    private String authProvider;
+    private Boolean emailVerified;
 }

@@ -48,6 +48,19 @@ nutrilens:
     refresh-cleanup:
       cron: ${REFRESH_CLEANUP_CRON:0 0 3 * * *}
       grace-days: ${REFRESH_CLEANUP_GRACE_DAYS:7}
+    otp:
+      ttl-seconds: ${AUTH_OTP_TTL_SECONDS:300}
+      resend-cooldown-seconds: ${AUTH_OTP_RESEND_COOLDOWN_SECONDS:60}
+      max-per-hour: ${AUTH_OTP_MAX_PER_HOUR:5}
+      max-verify-attempts: ${AUTH_OTP_MAX_VERIFY_ATTEMPTS:5}
+  brevo:
+    api-key: ${BREVO_API_KEY:}
+    sender-email: ${BREVO_SENDER_EMAIL:}
+    sender-name: ${BREVO_SENDER_NAME:AR-NutriLens}
+    api-url: ${BREVO_API_URL:https://api.brevo.com/v3/smtp/email}
+  google:
+    client-ids: ${GOOGLE_CLIENT_IDS:}
+    jwks-url: ${GOOGLE_JWKS_URL:https://www.googleapis.com/oauth2/v3/certs}
 
 eureka:
   client:

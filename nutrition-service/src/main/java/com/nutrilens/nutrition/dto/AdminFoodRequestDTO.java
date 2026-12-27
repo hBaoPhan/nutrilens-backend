@@ -66,5 +66,11 @@ public class AdminFoodRequestDTO {
     @Size(max = 32)
     private String iconColor;
 
+    @Size(max = 150, message = "Allergen tags must not exceed 150 characters")
+    private String allergenTags;
+
+    @Size(max = 150, message = "Condition risks must not exceed 150 characters")
+    private String conditionRisks;
+
     private Boolean isHighlightedMore;
 }

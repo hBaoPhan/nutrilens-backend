@@ -14,6 +14,7 @@ public class FoodItemDTO {
     private String foodCode;
     private String displayName;
     private String category;
+    private String foodType;
     private Double densityGPerCm3;
     private Double kcalPer100g;
     private Double proteinPer100g;
@@ -25,6 +26,8 @@ public class FoodItemDTO {
     private String iconType;
     private String iconBgColor;
     private String iconColor;
+    private String allergenTags;
+    private String conditionRisks;
     private Boolean isHighlightedMore;
     private Double fiberPer100g;
     private Boolean isActive;

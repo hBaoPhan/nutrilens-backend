@@ -48,11 +48,20 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
     private AiServiceClient aiServiceClient;
 
     private static final Map<String, Set<String>> ALLERGY_EXCLUDED_CODES = Map.of(
-            "SEAFOOD", Set.of("SHRIMP_BOILED", "GOI_CUON", "BUN_BO_HUE", "BUN_DAU_MAM_TOM", "SALMON_STEAK", "CANH_CHUA_CA_HOI"),
-            "PEANUT", Set.of("BUN_THIT_NUONG", "GOI_CUON"),
-            "EGG", Set.of("BOILED_EGG", "SALAD_EGG", "COM_TAM", "COM_RANG", "BANH_MI"),
+            "SEAFOOD", Set.of(
+                    "SHRIMP_BOILED", "GOI_CUON", "BUN_BO_HUE", "BUN_DAU_MAM_TOM",
+                    "SALMON_STEAK", "SALMON_FILLET", "CANH_CHUA_CA_HOI", "CANH_CHUA",
+                    "BANH_CANH", "BANH_KHOT", "BANH_TRANG_TRON", "BANH_XEO",
+                    "BUN_MAM", "BUN_RIEU", "CHA_GIO", "HU_TIEU", "LAU",
+                    "BANH_BEO", "BUN_CHA_CA", "MI_QUANG"
+            ),
+            "PEANUT", Set.of("BUN_THIT_NUONG", "GOI_CUON", "BANH_TRANG_TRON", "BO_LA_LOT", "MI_QUANG"),
+            "EGG", Set.of(
+                    "BOILED_EGG", "SALAD_EGG", "COM_TAM", "COM_RANG", "BANH_MI",
+                    "BANH_TRANG_TRON", "CHA_GIO", "HU_TIEU", "MI_XAO", "THIT_KHO", "MI_QUANG"
+            ),
             "DAIRY", Set.of("SUA_CHUA", "BANH_MI"),
-            "SOY", Set.of("TOFU_STEAMED", "BUN_DAU_MAM_TOM")
+            "SOY", Set.of("TOFU_STEAMED", "BUN_DAU_MAM_TOM", "BUN_RIEU")
     );
 
     private static final Map<String, List<String>> ALLERGY_EXCLUDED_KEYWORDS = Map.of(
@@ -349,7 +358,7 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
                         .foodCode(f.getFoodCode())
                         .displayName(f.getDisplayName())
                         .category(f.getCategory() != null ? f.getCategory() : "Dinner")
-                        .foodType("COMPOSITE_DISH")
+                        .foodType(f.getFoodType() != null && !f.getFoodType().isBlank() ? f.getFoodType() : "COMPOSITE_DISH")
                         .densityGramsPerCm3(f.getDensityGPerCm3() != null ? f.getDensityGPerCm3() : 1.0)
                         .servingWeightG(f.getServingWeightG() != null ? f.getServingWeightG() : 150.0)
                         .kcalPer100g(f.getKcalPer100g() != null ? f.getKcalPer100g() : 100.0)
@@ -381,6 +390,16 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
 
     private boolean isAllergenicDish(FoodItemDTO dish, List<String> allergies) {
         if (dish == null) return false;
+        // 1. Primary defense: DB-driven allergen_tags (automatically covers all 58 classes + Admin Flywheel foods)
+        List<String> dbAllergenTags = parseCodeList(dish.getAllergenTags());
+        if (!dbAllergenTags.isEmpty()) {
+            for (String allergy : allergies) {
+                if (dbAllergenTags.contains(allergy)) {
+                    return true;
+                }
+            }
+        }
+        // 2. Defense-in-depth fallback: canonical code & Vietnamese keyword matching
         String code = dish.getFoodCode() != null ? dish.getFoodCode().trim().toUpperCase(Locale.ROOT) : "";
         String name = dish.getDisplayName() != null ? dish.getDisplayName().trim().toLowerCase(Locale.ROOT) : "";
         for (String allergy : allergies) {

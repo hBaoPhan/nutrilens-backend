@@ -54,6 +54,8 @@ public class AdminFoodServiceImpl implements AdminFoodService {
                 .iconType(request.getIconType() != null ? request.getIconType() : "salad")
                 .iconBgColor(request.getIconBgColor() != null ? request.getIconBgColor() : "#FFEFE6")
                 .iconColor(request.getIconColor() != null ? request.getIconColor() : "#F37340")
+                .allergenTags(normalizeCsvTags(request.getAllergenTags()))
+                .conditionRisks(normalizeCsvTags(request.getConditionRisks()))
                 .isHighlightedMore(Boolean.TRUE.equals(request.getIsHighlightedMore()))
                 .isActive(true)
                 .build();
@@ -92,6 +94,8 @@ public class AdminFoodServiceImpl implements AdminFoodService {
         if (request.getIconType() != null) food.setIconType(request.getIconType());
         if (request.getIconBgColor() != null) food.setIconBgColor(request.getIconBgColor());
         if (request.getIconColor() != null) food.setIconColor(request.getIconColor());
+        if (request.getAllergenTags() != null) food.setAllergenTags(normalizeCsvTags(request.getAllergenTags()));
+        if (request.getConditionRisks() != null) food.setConditionRisks(normalizeCsvTags(request.getConditionRisks()));
         if (request.getIsHighlightedMore() != null) food.setIsHighlightedMore(request.getIsHighlightedMore());
 
         FoodDensity updated = foodDensityRepository.save(food);
@@ -155,7 +159,23 @@ public class AdminFoodServiceImpl implements AdminFoodService {
                 .iconType(food.getIconType() != null ? food.getIconType() : "salad")
                 .iconBgColor(food.getIconBgColor() != null ? food.getIconBgColor() : "#FFEFE6")
                 .iconColor(food.getIconColor() != null ? food.getIconColor() : "#F37340")
+                .allergenTags(food.getAllergenTags())
+                .conditionRisks(food.getConditionRisks())
                 .isHighlightedMore(Boolean.TRUE.equals(food.getIsHighlightedMore()))
                 .build();
+    }
+
+    private static String normalizeCsvTags(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String cleaned = java.util.Arrays.stream(raw.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isBlank())
+                .map(s -> s.toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z0-9_]", ""))
+                .filter(s -> !s.isBlank())
+                .distinct()
+                .collect(java.util.stream.Collectors.joining(","));
+        return cleaned.isBlank() ? null : cleaned;
     }
 }

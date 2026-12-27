@@ -3,12 +3,15 @@ package com.nutrilens.auth.controller;
 import com.nutrilens.auth.dto.AuthResponseDTO;
 import com.nutrilens.auth.dto.ChangePasswordRequestDTO;
 import com.nutrilens.auth.dto.ClientRequestMetadata;
+import com.nutrilens.auth.dto.GoogleAuthRequestDTO;
 import com.nutrilens.auth.dto.LoginRequestDTO;
 import com.nutrilens.auth.dto.LogoutRequestDTO;
+import com.nutrilens.auth.dto.OtpRequestResponseDTO;
 import com.nutrilens.auth.dto.RefreshTokenRequestDTO;
 import com.nutrilens.auth.dto.RegisterRequestDTO;
 import com.nutrilens.auth.dto.UpdateAccountInfoRequestDTO;
 import com.nutrilens.auth.dto.UpdateProfileRequestDTO;
+import com.nutrilens.auth.dto.VerifyRegistrationOtpRequestDTO;
 import com.nutrilens.auth.security.ClientMetadataExtractor;
 import com.nutrilens.auth.service.AuthService;
 import com.nutrilens.common.dto.response.UserSummaryDTO;
@@ -60,6 +63,35 @@ public class AuthController {
         response.setSuccess(true);
         response.setMessage("User registered successfully");
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @PostMapping("/register/request-otp")
+    public ResponseEntity<OtpRequestResponseDTO> requestRegistrationOtp(
+            @Valid @RequestBody RegisterRequestDTO request) {
+        OtpRequestResponseDTO response = authService.requestRegistrationOtp(request);
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/register/verify-otp")
+    public ResponseEntity<AuthResponseDTO> verifyRegistrationOtp(
+            @Valid @RequestBody VerifyRegistrationOtpRequestDTO request,
+            HttpServletRequest httpRequest) {
+        ClientRequestMetadata metadata = ClientMetadataExtractor.extract(httpRequest);
+        AuthResponseDTO response = authService.verifyRegistrationOtp(request, metadata);
+        response.setSuccess(true);
+        response.setMessage("Xác thực OTP và đăng ký thành công");
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @PostMapping("/google")
+    public ResponseEntity<AuthResponseDTO> authenticateWithGoogle(
+            @Valid @RequestBody GoogleAuthRequestDTO request,
+            HttpServletRequest httpRequest) {
+        ClientRequestMetadata metadata = ClientMetadataExtractor.extract(httpRequest);
+        AuthResponseDTO response = authService.authenticateWithGoogle(request, metadata);
+        response.setSuccess(true);
+        response.setMessage("Đăng nhập Google thành công");
+        return ResponseEntity.ok(response);
     }
 
     @PostMapping("/refresh")
