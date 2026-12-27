@@ -279,6 +279,7 @@ public class NutritionEngineServiceImpl implements NutritionEngineService {
                 .foodCode(food.getFoodCode())
                 .displayName(food.getDisplayName())
                 .category(food.getCategory())
+                .foodType(food.getFoodType() != null ? food.getFoodType() : "COMPOSITE_DISH")
                 .densityGPerCm3(food.getDensityGramsPerCm3() != null ? food.getDensityGramsPerCm3().doubleValue() : 1.0)
                 .kcalPer100g(food.getKcalPer100g() != null ? food.getKcalPer100g().doubleValue() : 100.0)
                 .proteinPer100g(food.getProteinPer100g() != null ? food.getProteinPer100g().doubleValue() : 5.0)
@@ -290,6 +291,8 @@ public class NutritionEngineServiceImpl implements NutritionEngineService {
                 .iconType(food.getIconType())
                 .iconBgColor(food.getIconBgColor())
                 .iconColor(food.getIconColor())
+                .allergenTags(food.getAllergenTags())
+                .conditionRisks(food.getConditionRisks())
                 .isHighlightedMore(food.getIsHighlightedMore())
                 .isActive(food.getIsActive())
                 .build();

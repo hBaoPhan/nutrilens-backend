@@ -68,6 +68,12 @@ public class FoodDensity {
     @Column(name = "icon_color", length = 20)
     private String iconColor = "#F37340";
 
+    @Column(name = "allergen_tags", length = 150)
+    private String allergenTags;
+
+    @Column(name = "condition_risks", length = 150)
+    private String conditionRisks;
+
     @Column(name = "is_highlighted_more")
     private Boolean isHighlightedMore = false;
 

@@ -34,5 +34,7 @@ public class FoodItemResponseDTO {
     private String iconType;
     private String iconBgColor;
     private String iconColor;
+    private String allergenTags;
+    private String conditionRisks;
     private Boolean isHighlightedMore;
 }
