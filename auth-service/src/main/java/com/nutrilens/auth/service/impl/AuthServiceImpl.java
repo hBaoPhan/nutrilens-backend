@@ -2,11 +2,14 @@ package com.nutrilens.auth.service.impl;
 
 import com.nutrilens.auth.dto.AuthResponseDTO;
 import com.nutrilens.auth.dto.ClientRequestMetadata;
+import com.nutrilens.auth.dto.GoogleAuthRequestDTO;
 import com.nutrilens.auth.dto.LoginRequestDTO;
 import com.nutrilens.auth.dto.LogoutRequestDTO;
+import com.nutrilens.auth.dto.OtpRequestResponseDTO;
 import com.nutrilens.auth.dto.RefreshTokenRequestDTO;
 import com.nutrilens.auth.dto.RegisterRequestDTO;
 import com.nutrilens.auth.dto.UpdateProfileRequestDTO;
+import com.nutrilens.auth.dto.VerifyRegistrationOtpRequestDTO;
 import com.nutrilens.auth.entity.RefreshToken;
 import com.nutrilens.auth.entity.User;
 import com.nutrilens.auth.repository.RefreshTokenRepository;
@@ -14,6 +17,8 @@ import com.nutrilens.auth.repository.UserRepository;
 import com.nutrilens.auth.security.JwtTokenProvider;
 import com.nutrilens.auth.security.TokenBlacklistService;
 import com.nutrilens.auth.service.AuthService;
+import com.nutrilens.auth.service.GoogleTokenVerifierService;
+import com.nutrilens.auth.service.RegistrationOtpService;
 import com.nutrilens.common.dto.response.UserSummaryDTO;
 import com.nutrilens.common.event.UserProfileUpdatedEvent;
 import com.nutrilens.common.exception.BadRequestException;
@@ -51,6 +56,12 @@ public class AuthServiceImpl implements AuthService {
 
     @Autowired(required = false)
     private LoginAuditService loginAuditService;
+
+    @Autowired(required = false)
+    private RegistrationOtpService registrationOtpService;
+
+    @Autowired(required = false)
+    private GoogleTokenVerifierService googleTokenVerifierService;
 
     @Override
     @Transactional
@@ -111,6 +122,154 @@ public class AuthServiceImpl implements AuthService {
         String refreshToken = issueRefreshToken(savedUser, metadata, generated);
         recordAudit(savedUser.getId(), savedUser.getUsername(), "REGISTER_SUCCESS", metadata, null);
         return mapToAuthResponse(savedUser, generated.token(), refreshToken);
+    }
+
+    @Override
+    public OtpRequestResponseDTO requestRegistrationOtp(RegisterRequestDTO request) {
+        if (registrationOtpService == null) {
+            throw new BadRequestException("Dịch vụ xác thực OTP hiện không khả dụng");
+        }
+        return registrationOtpService.requestOtp(request);
+    }
+
+    @Override
+    @Transactional
+    public AuthResponseDTO verifyRegistrationOtp(VerifyRegistrationOtpRequestDTO request, ClientRequestMetadata metadata) {
+        if (registrationOtpService == null) {
+            throw new BadRequestException("Dịch vụ xác thực OTP hiện không khả dụng");
+        }
+        RegistrationOtpService.PendingRegistration pending = registrationOtpService.verifyAndConsumeOtp(
+                request.getEmail(),
+                request.getOtpCode()
+        );
+
+        if (userRepository.existsByUsername(pending.getUsername())) {
+            throw new BadRequestException("Tên đăng nhập đã được sử dụng");
+        }
+        if (userRepository.existsByEmailIgnoreCase(pending.getEmail())) {
+            throw new BadRequestException("Email đã được đăng ký tài khoản");
+        }
+
+        User newUser = User.builder()
+                .username(pending.getUsername())
+                .email(pending.getEmail())
+                .passwordHash(pending.getPasswordHash())
+                .fullName(pending.getFullName())
+                .weightKg(pending.getWeightKg() != null ? pending.getWeightKg() : new BigDecimal("65.00"))
+                .heightCm(new BigDecimal("170.00"))
+                .dailyCalorieGoal(2000)
+                .gender("MALE")
+                .age(25)
+                .activityLevel("SEDENTARY")
+                .fitnessGoal("MAINTAIN")
+                .role("ROLE_USER")
+                .isActive(true)
+                .authProvider("LOCAL")
+                .emailVerified(true)
+                .build();
+
+        User savedUser = userRepository.save(newUser);
+        publishUserProfileUpdated(savedUser);
+        JwtTokenProvider.GeneratedToken generated = jwtTokenProvider.generateTokenWithMetadata(savedUser);
+        String refreshToken = issueRefreshToken(savedUser, metadata, generated);
+        recordAudit(savedUser.getId(), savedUser.getUsername(), "REGISTER_OTP_SUCCESS", metadata, null);
+        log.info("[AUTH SERVICE] Verified email OTP and registered user '{}'", savedUser.getUsername());
+        return mapToAuthResponse(savedUser, generated.token(), refreshToken);
+    }
+
+    @Override
+    @Transactional
+    public AuthResponseDTO authenticateWithGoogle(GoogleAuthRequestDTO request, ClientRequestMetadata metadata) {
+        if (googleTokenVerifierService == null) {
+            throw new BadRequestException("Dịch vụ đăng nhập Google chưa được kích hoạt");
+        }
+        GoogleTokenVerifierService.VerifiedGoogleUser googleUser =
+                googleTokenVerifierService.verifyIdToken(request.getIdToken());
+
+        User user = userRepository.findByGoogleSub(googleUser.sub()).orElse(null);
+        boolean isNewUser = false;
+
+        if (user != null) {
+            if (!Boolean.TRUE.equals(user.getIsActive())) {
+                recordAudit(user.getId(), user.getUsername(), "GOOGLE_LOGIN_FAILED", metadata, "Account is locked");
+                throw new UnauthorizedException("Tài khoản của bạn đã bị khóa");
+            }
+        } else {
+            User existingByEmail = userRepository.findByEmailIgnoreCase(googleUser.email()).orElse(null);
+            if (existingByEmail != null) {
+                if (!Boolean.TRUE.equals(existingByEmail.getIsActive())) {
+                    recordAudit(existingByEmail.getId(), existingByEmail.getUsername(), "GOOGLE_LOGIN_FAILED", metadata, "Account is locked");
+                    throw new UnauthorizedException("Tài khoản của bạn đã bị khóa");
+                }
+                existingByEmail.setGoogleSub(googleUser.sub());
+                existingByEmail.setEmailVerified(true);
+                if ("LOCAL".equalsIgnoreCase(existingByEmail.getAuthProvider())) {
+                    existingByEmail.setAuthProvider("LOCAL_GOOGLE");
+                }
+                user = userRepository.save(existingByEmail);
+            } else {
+                isNewUser = true;
+                String generatedUsername = generateUniqueUsernameFromEmail(googleUser.email());
+                byte[] randomPassBytes = new byte[32];
+                SECURE_RANDOM.nextBytes(randomPassBytes);
+                String unusablePasswordHash = passwordEncoder.encode(
+                        Base64.getUrlEncoder().withoutPadding().encodeToString(randomPassBytes)
+                );
+
+                User newUser = User.builder()
+                        .username(generatedUsername)
+                        .email(googleUser.email())
+                        .passwordHash(unusablePasswordHash)
+                        .fullName(googleUser.fullName().length() > 100
+                                ? googleUser.fullName().substring(0, 100)
+                                : googleUser.fullName())
+                        .weightKg(new BigDecimal("65.00"))
+                        .heightCm(new BigDecimal("170.00"))
+                        .dailyCalorieGoal(2000)
+                        .gender("MALE")
+                        .age(25)
+                        .activityLevel("SEDENTARY")
+                        .fitnessGoal("MAINTAIN")
+                        .role("ROLE_USER")
+                        .isActive(true)
+                        .authProvider("GOOGLE")
+                        .googleSub(googleUser.sub())
+                        .emailVerified(true)
+                        .build();
+
+                user = userRepository.save(newUser);
+                publishUserProfileUpdated(user);
+            }
+        }
+
+        JwtTokenProvider.GeneratedToken generated = jwtTokenProvider.generateTokenWithMetadata(user);
+        String refreshToken = issueRefreshToken(user, metadata, generated);
+        String eventType = isNewUser ? "GOOGLE_REGISTER_SUCCESS" : "GOOGLE_LOGIN_SUCCESS";
+        recordAudit(user.getId(), user.getUsername(), eventType, metadata, null);
+        log.info("[AUTH SERVICE] {} for user '{}'", eventType, user.getUsername());
+        return mapToAuthResponse(user, generated.token(), refreshToken);
+    }
+
+    private String generateUniqueUsernameFromEmail(String email) {
+        String localPart = (email != null && email.contains("@")) ? email.split("@", 2)[0] : "nutriuser";
+        String base = localPart.toLowerCase().replaceAll("[^a-z0-9_]", "");
+        if (base.length() < 3) {
+            base = "user" + base;
+        }
+        if (base.length() > 36) {
+            base = base.substring(0, 36);
+        }
+        String candidate = base;
+        int attempt = 0;
+        while (userRepository.existsByUsername(candidate)) {
+            attempt++;
+            candidate = base + "_" + (100 + SECURE_RANDOM.nextInt(900));
+            if (attempt > 20) {
+                candidate = "u_" + Long.toHexString(System.currentTimeMillis());
+                break;
+            }
+        }
+        return candidate;
     }
 
     @Override
@@ -387,6 +546,8 @@ public class AuthServiceImpl implements AuthService {
                 .fitnessGoal(user.getFitnessGoal())
                 .healthConditions(user.getHealthConditions() != null ? user.getHealthConditions() : "")
                 .allergies(user.getAllergies() != null ? user.getAllergies() : "")
+                .authProvider(user.getAuthProvider() != null ? user.getAuthProvider() : "LOCAL")
+                .emailVerified(Boolean.TRUE.equals(user.getEmailVerified()))
                 .build();
     }
 
