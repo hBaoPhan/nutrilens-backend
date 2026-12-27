@@ -28,8 +28,17 @@ public class CorsConfig {
         corsConfig.setAllowedOrigins(origins);
         corsConfig.setMaxAge(3600L);
         corsConfig.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"));
-        corsConfig.setAllowedHeaders(Arrays.asList("Authorization", "Content-Type", "Accept", "Origin", "X-Requested-With"));
-        corsConfig.setExposedHeaders(Arrays.asList("X-Total-Count"));
+        corsConfig.setAllowedHeaders(Arrays.asList(
+                "Authorization",
+                "Content-Type",
+                "Accept",
+                "Origin",
+                "X-Requested-With",
+                "X-Device-Name",
+                "X-Device-Platform",
+                "X-Correlation-ID"
+        ));
+        corsConfig.setExposedHeaders(Arrays.asList("X-Total-Count", "X-Correlation-ID"));
         corsConfig.setAllowCredentials(true);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
