@@ -405,10 +405,33 @@ public class MealLogServiceImpl implements MealLogService {
         if (eventPublisher == null || mealLog == null || mealLog.getUsername() == null) {
             return;
         }
+        ZoneId vnZone = ZoneId.of("Asia/Ho_Chi_Minh");
         LocalDate logDate = mealLog.getLoggedAt() != null
                 ? mealLog.getLoggedAt().toLocalDate()
-                : LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+                : LocalDate.now(vnZone);
         BigDecimal todayTotal = getTodayCalories(mealLog.getUsername());
+        LocalDate today = LocalDate.now(vnZone);
+        BigDecimal todayProtein = BigDecimal.ZERO;
+        BigDecimal todayCarb = BigDecimal.ZERO;
+        BigDecimal todayFat = BigDecimal.ZERO;
+        try {
+            List<Object[]> macroRows = mealLogRepository.sumTodayMacrosByUsernameAndDateRange(
+                    mealLog.getUsername().trim(),
+                    today.atStartOfDay(),
+                    today.plusDays(1).atStartOfDay()
+            );
+            if (macroRows != null && !macroRows.isEmpty() && macroRows.get(0) != null) {
+                Object[] row = macroRows.get(0);
+                if (row.length >= 3) {
+                    todayProtein = toScaledDecimal(row[0], 1);
+                    todayCarb = toScaledDecimal(row[1], 1);
+                    todayFat = toScaledDecimal(row[2], 1);
+                }
+            }
+        } catch (Exception ex) {
+            log.debug("[MEAL SERVICE] Could not aggregate today macros for event: {}", ex.getMessage());
+        }
+
         List<String> foodCodes = mealLog.getItems() == null
                 ? Collections.emptyList()
                 : mealLog.getItems().stream()
@@ -419,6 +442,19 @@ public class MealLogServiceImpl implements MealLogService {
                 .distinct()
                 .collect(Collectors.toList());
 
+        List<String> foodNames = mealLog.getItems() == null
+                ? Collections.emptyList()
+                : mealLog.getItems().stream()
+                .map(MealItem::getFoodName)
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .distinct()
+                .collect(Collectors.toList());
+        if (foodNames.isEmpty() && mealLog.getUserNotes() != null && !mealLog.getUserNotes().isBlank()) {
+            foodNames = List.of(mealLog.getUserNotes().trim());
+        }
+
         eventPublisher.publishEvent(MealLoggedEvent.builder()
                 .username(mealLog.getUsername())
                 .userId(mealLog.getUserId())
@@ -427,8 +463,12 @@ public class MealLogServiceImpl implements MealLogService {
                 .action(action)
                 .mealKcal(mealLog.getTotalKcal() != null ? mealLog.getTotalKcal() : BigDecimal.ZERO)
                 .todayTotalKcal(todayTotal)
+                .todayTotalProteinG(todayProtein)
+                .todayTotalCarbG(todayCarb)
+                .todayTotalFatG(todayFat)
                 .logDate(logDate.toString())
                 .foodCodes(foodCodes)
+                .foodNames(foodNames)
                 .build());
     }
 

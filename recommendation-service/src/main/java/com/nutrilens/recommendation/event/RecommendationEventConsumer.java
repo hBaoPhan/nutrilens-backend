@@ -31,8 +31,18 @@ public class RecommendationEventConsumer {
             return;
         }
         readModelStore.saveTodayCalories(event.getUsername(), event.getLogDate(), event.getTodayTotalKcal());
+        readModelStore.saveTodayMacros(
+                event.getUsername(),
+                event.getLogDate(),
+                event.getTodayTotalProteinG(),
+                event.getTodayTotalCarbG(),
+                event.getTodayTotalFatG()
+        );
         if ("CREATED".equalsIgnoreCase(event.getAction()) && event.getFoodCodes() != null && !event.getFoodCodes().isEmpty()) {
             readModelStore.recordRecentFoodCodes(event.getUsername(), event.getFoodCodes());
+        }
+        if ("CREATED".equalsIgnoreCase(event.getAction()) && event.getFoodNames() != null && !event.getFoodNames().isEmpty()) {
+            readModelStore.recordRecentMealNames(event.getUsername(), event.getFoodNames());
         }
         readModelStore.evictUserRecommendationCache(event.getUsername());
         log.info("[REC CONSUMER] Synced meal event action={} user='{}' todayKcal={}",

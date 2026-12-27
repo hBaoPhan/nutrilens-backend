@@ -113,6 +113,17 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
             }
         }
 
+        // 2.5 Fetch today's macros and recent meal history (for macro-gap targeting & cache signature)
+        RecommendationReadModelStore.TodayMacros todayMacros = (readModelStore != null)
+                ? readModelStore.getTodayMacros(cleanUser, today).orElse(RecommendationReadModelStore.TodayMacros.zero())
+                : RecommendationReadModelStore.TodayMacros.zero();
+        List<String> recentCodesList = (readModelStore != null)
+                ? readModelStore.getRecentFoodCodes(cleanUser)
+                : Collections.emptyList();
+        List<String> recentMealNames = (readModelStore != null)
+                ? readModelStore.getRecentMealNames(cleanUser)
+                : Collections.emptyList();
+
         BigDecimal remainingKcal = targetKcal.subtract(consumedKcal);
 
         // 3. Determine meal time slot (Asia/Ho_Chi_Minh)
@@ -136,22 +147,31 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
             searchCategory = "Snack";
         }
 
-        // 3.5 Fast L1 Redis cache hit for identical (date, slot, goal, calories, allergies)
+        // 3.5 Fast L1 Redis cache hit for identical (date, slot, goal, kcal, protein, conditions, allergies, recent foods)
+        String sortedAllergies = allergies.stream().sorted().collect(Collectors.joining("-"));
+        String sortedConditions = healthConditions.stream().sorted().collect(Collectors.joining("-"));
+        String recentHash = Integer.toHexString(String.join(",", recentCodesList).hashCode());
+        String consumedProteinBucket = (todayMacros.proteinG() != null ? todayMacros.proteinG() : BigDecimal.ZERO)
+                .setScale(0, RoundingMode.HALF_UP)
+                .toPlainString();
         String cacheSignature = String.format(
-                "%s:%s:%s:%s:%s",
+                "%s:%s:%s:%s:%s:%s:%s:%s",
                 today,
                 searchCategory,
                 goal,
                 consumedKcal.setScale(0, RoundingMode.HALF_UP).toPlainString(),
-                String.join("-", allergies)
+                consumedProteinBucket,
+                sortedAllergies,
+                sortedConditions,
+                recentHash
         );
         if (readModelStore != null) {
             Optional<MealRecommendationResponseDTO> cached =
                     readModelStore.getCachedNextMealRecommendation(cleanUser, cacheSignature);
             if (cached.isPresent()) {
                 MealRecommendationResponseDTO hit = cached.get();
-                log.info("[RECOMMENDATION][CACHE-HIT] user='{}' | source={} | dish='{}' ({}) | slot={} (served from Redis, skipped live RAG)",
-                        cleanUser, hit.getModelSource(), hit.getRecommendedDish(), hit.getFoodCode(), searchCategory);
+                log.info("[RECOMMENDATION][CACHE-HIT] user='{}' | source={} | type={} | dish='{}' ({}) | slot={} (served from Redis, skipped live RAG)",
+                        cleanUser, hit.getModelSource(), hit.getRecommendationType(), hit.getRecommendedDish(), hit.getFoodCode(), searchCategory);
                 return hit;
             }
         }
@@ -170,13 +190,49 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
             }
         }
 
-        // 4.5 Hard Allergy Filter: exclude allergens BEFORE ranking & BEFORE calling AI RAG
+        // 4.5 Hard Allergy Filter: exclude allergens BEFORE ranking & BEFORE calling AI RAG (NEVER fall back to allergenic dishes!)
         List<FoodItemDTO> safeDishes = filterOutAllergens(dishes, allergies);
 
+        // 5. Status calculation
+        String status;
+        if (remainingKcal.compareTo(BigDecimal.valueOf(200)) < 0) {
+            status = "SURPLUS";
+        } else if (remainingKcal.compareTo(BigDecimal.valueOf(800)) > 0) {
+            status = "DEFICIT";
+        } else {
+            status = "ON_TRACK";
+        }
+
+        // 4.5b Strict Clinical Safety Guard: if allergies eliminate ALL catalog dishes, NEVER recommend unsafe food
+        if (dishes != null && !dishes.isEmpty() && (safeDishes == null || safeDishes.isEmpty()) && !allergies.isEmpty()) {
+            String allergySummary = String.join(", ", allergies);
+            String safetyAdvice = "Hiện chưa có món ăn nào trong danh mục hoàn toàn tránh được toàn bộ nhóm dị ứng bạn đã khai báo ("
+                    + allergySummary
+                    + "). Để đảm bảo an toàn lâm sàng tuyệt đối, hệ thống không gợi ý món có nguy cơ dị ứng. "
+                    + "Bạn hãy kiểm tra lại danh sách dị ứng trong Hồ sơ hoặc dùng tính năng Quét AI (Gemini Vision) để kiểm tra trực tiếp món ăn an toàn bên ngoài.";
+            log.warn("[RECOMMENDATION][ALLERGY-HARD-BLOCK] user='{}' | allergies={} | all {} catalog dishes excluded",
+                    cleanUser, allergies, dishes.size());
+            return MealRecommendationResponseDTO.builder()
+                    .username(cleanUser)
+                    .currentMealType(mealType)
+                    .recommendedDish("")
+                    .foodCode("")
+                    .targetDailyKcal(targetKcal)
+                    .consumedTodayKcal(consumedKcal)
+                    .remainingTodayKcal(remainingKcal)
+                    .status(status)
+                    .healthGoal(goal)
+                    .aiAdvice(safetyAdvice)
+                    .modelSource("CLINICAL_ALLERGY_GUARD")
+                    .recommendationType("NO_SAFE_MATCH")
+                    .candidateDishes(List.of())
+                    .recommendedDishes(List.of())
+                    .comboItems(List.of())
+                    .clinicalWarnings(List.of("Không có món an toàn tuyệt đối cho hồ sơ dị ứng: " + allergySummary))
+                    .build();
+        }
+
         // 4.6 Anti-repeat: deprioritize dishes recently logged by the user when alternatives exist
-        List<String> recentCodesList = (readModelStore != null)
-                ? readModelStore.getRecentFoodCodes(cleanUser)
-                : Collections.emptyList();
         List<FoodItemDTO> candidatePool = safeDishes;
         if (safeDishes != null && safeDishes.size() > 1 && !recentCodesList.isEmpty()) {
             Set<String> recentCodes = new HashSet<>(recentCodesList);
@@ -188,27 +244,33 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
             }
         }
 
-        // 5. Status & local deterministic selection (serves as baseline + instant fallback if AI is offline)
-        String status;
-        if (remainingKcal.compareTo(BigDecimal.valueOf(200)) < 0) {
-            status = "SURPLUS";
-        } else if (remainingKcal.compareTo(BigDecimal.valueOf(800)) > 0) {
-            status = "DEFICIT";
-        } else {
-            status = "ON_TRACK";
-        }
+        Map<String, FoodItemDTO> catalogByCode = (dishes != null)
+                ? dishes.stream()
+                        .filter(d -> d != null && d.getFoodCode() != null)
+                        .collect(Collectors.toMap(
+                                d -> d.getFoodCode().trim().toUpperCase(Locale.ROOT),
+                                d -> d,
+                                (a, b) -> a))
+                : Collections.emptyMap();
 
-        FoodItemDTO chosenDish = selectBaselineDish(candidatePool, goal, status);
+        // Local deterministic baseline (respects healthConditions + serves as instant fallback if AI is offline)
+        FoodItemDTO chosenDish = selectBaselineDish(candidatePool, goal, status, healthConditions);
         String dishName = (chosenDish != null) ? chosenDish.getDisplayName() : "";
         String foodCode = (chosenDish != null) ? chosenDish.getFoodCode() : "";
         String advice = buildBaselineAdvice(chosenDish, remainingKcal, mealType, status);
         String modelSource = "JAVA_RULE_FALLBACK";
+        String recommendationType = (chosenDish != null) ? "SINGLE_DISH" : "NO_SAFE_MATCH";
+        List<MealRecommendationResponseDTO.RecommendedDishItemDTO> mappedRecommendedDishes =
+                chosenDish != null ? List.of(toRecommendedDishItem(chosenDish)) : List.of();
+        List<MealRecommendationResponseDTO.RecommendedDishItemDTO> mappedComboItems = List.of();
+        List<String> clinicalWarnings = List.of();
 
         // 6. Delegate to AI Service RAG Recommender (Flow A -> Flow B) with automatic Resilience4j fallback
         if (aiServiceClient != null && candidatePool != null && !candidatePool.isEmpty()) {
             RagRecommendationRequestDTO ragReq = buildRagRequest(
                     cleanUser, user, goal, targetKcal, consumedKcal, remainingKcal,
-                    searchCategory, recentCodesList, healthConditions, allergies, candidatePool
+                    todayMacros, searchCategory, recentCodesList, recentMealNames,
+                    healthConditions, allergies, candidatePool
             );
             log.info("[RECOMMENDATION][RAG-CALL] Calling ai-service RAG recommender | user='{}' | slot={} | candidates={} | allergies={} | health={}",
                     cleanUser, searchCategory, candidatePool.size(), allergies, healthConditions);
@@ -226,17 +288,39 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
                 } else {
                     modelSource = "AI_RAG_GEMINI";
                 }
-                if (ragResp.getRecommendedDishes() != null && !ragResp.getRecommendedDishes().isEmpty()) {
-                    RagRecommendationResponseDTO.RecommendedDishDTO topAiDish = ragResp.getRecommendedDishes().get(0);
-                    if (topAiDish.getFoodCode() != null && !topAiDish.getFoodCode().isBlank()) {
-                        foodCode = topAiDish.getFoodCode();
+                if (ragResp.getRecommendationType() != null && !ragResp.getRecommendationType().isBlank()) {
+                    recommendationType = ragResp.getRecommendationType().trim().toUpperCase(Locale.ROOT);
+                }
+                if (ragResp.getClinicalWarnings() != null) {
+                    clinicalWarnings = ragResp.getClinicalWarnings();
+                }
+
+                if ("NO_SAFE_MATCH".equalsIgnoreCase(recommendationType)) {
+                    dishName = "";
+                    foodCode = "";
+                    mappedRecommendedDishes = List.of();
+                    mappedComboItems = List.of();
+                } else {
+                    if (ragResp.getRecommendedDishes() != null && !ragResp.getRecommendedDishes().isEmpty()) {
+                        RagRecommendationResponseDTO.RecommendedDishDTO topAiDish = ragResp.getRecommendedDishes().get(0);
+                        if (topAiDish.getFoodCode() != null && !topAiDish.getFoodCode().isBlank()) {
+                            foodCode = topAiDish.getFoodCode();
+                        }
+                        if (topAiDish.getDisplayName() != null && !topAiDish.getDisplayName().isBlank()) {
+                            dishName = topAiDish.getDisplayName();
+                        }
+                        mappedRecommendedDishes = ragResp.getRecommendedDishes().stream()
+                                .map(d -> toRecommendedDishItem(d, catalogByCode))
+                                .collect(Collectors.toList());
                     }
-                    if (topAiDish.getDisplayName() != null && !topAiDish.getDisplayName().isBlank()) {
-                        dishName = topAiDish.getDisplayName();
+                    if (ragResp.getComboItems() != null && !ragResp.getComboItems().isEmpty()) {
+                        mappedComboItems = ragResp.getComboItems().stream()
+                                .map(d -> toRecommendedDishItem(d, catalogByCode))
+                                .collect(Collectors.toList());
                     }
                 }
-                log.info("[RECOMMENDATION][RAG-USED] user='{}' | source={} | dish='{}' ({}) | elapsed={}ms",
-                        cleanUser, modelSource, dishName, foodCode, elapsedMs);
+                log.info("[RECOMMENDATION][RAG-USED] user='{}' | source={} | type={} | dish='{}' ({}) | comboItems={} | elapsed={}ms",
+                        cleanUser, modelSource, recommendationType, dishName, foodCode, mappedComboItems.size(), elapsedMs);
             } else {
                 log.warn("[RECOMMENDATION][FALLBACK] AI RAG unavailable -> using {} | user='{}' | dish='{}' ({}) | elapsed={}ms",
                         modelSource, cleanUser, dishName, foodCode, elapsedMs);
@@ -266,35 +350,112 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
                 .healthGoal(goal)
                 .aiAdvice(advice)
                 .modelSource(modelSource)
+                .recommendationType(recommendationType)
                 .candidateDishes(candidates)
+                .recommendedDishes(mappedRecommendedDishes)
+                .comboItems(mappedComboItems)
+                .clinicalWarnings(clinicalWarnings)
                 .build();
 
-        if (readModelStore != null && !dishName.isBlank()) {
+        if (readModelStore != null && !dishName.isBlank() && !"NO_SAFE_MATCH".equalsIgnoreCase(recommendationType)) {
             readModelStore.saveCachedNextMealRecommendation(cleanUser, cacheSignature, response);
         }
 
         return response;
     }
 
-    private FoodItemDTO selectBaselineDish(List<FoodItemDTO> candidatePool, String goal, String status) {
+    private FoodItemDTO selectBaselineDish(
+            List<FoodItemDTO> candidatePool,
+            String goal,
+            String status,
+            List<String> healthConditions) {
         if (candidatePool == null || candidatePool.isEmpty()) {
             return null;
         }
+        // Prefer dishes without chronic-condition conflicts when available
+        List<FoodItemDTO> preferred = candidatePool;
+        if (healthConditions != null && !healthConditions.isEmpty()) {
+            List<FoodItemDTO> lowRisk = candidatePool.stream()
+                    .filter(d -> !hasConditionConflict(d, healthConditions))
+                    .collect(Collectors.toList());
+            if (!lowRisk.isEmpty()) {
+                preferred = lowRisk;
+            }
+        }
         if ("LOSE_WEIGHT".equalsIgnoreCase(goal) || "SURPLUS".equals(status)) {
-            return candidatePool.stream()
+            return preferred.stream()
                     .min((a, b) -> Double.compare(
                             a.getKcalPer100g() != null ? a.getKcalPer100g() : 0.0,
                             b.getKcalPer100g() != null ? b.getKcalPer100g() : 0.0))
-                    .orElse(candidatePool.get(0));
+                    .orElse(preferred.get(0));
         }
         if ("GAIN_WEIGHT".equalsIgnoreCase(goal) || "GAIN_MUSCLE".equalsIgnoreCase(goal)) {
-            return candidatePool.stream()
+            return preferred.stream()
                     .max((a, b) -> Double.compare(
                             a.getProteinPer100g() != null ? a.getProteinPer100g() : 0.0,
                             b.getProteinPer100g() != null ? b.getProteinPer100g() : 0.0))
-                    .orElse(candidatePool.get(0));
+                    .orElse(preferred.get(0));
         }
-        return candidatePool.get(0);
+        return preferred.get(0);
+    }
+
+    private boolean hasConditionConflict(FoodItemDTO dish, List<String> healthConditions) {
+        if (dish == null || healthConditions == null || healthConditions.isEmpty()) {
+            return false;
+        }
+        List<String> risks = parseCodeList(dish.getConditionRisks());
+        for (String cond : healthConditions) {
+            if (risks.contains(cond)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private MealRecommendationResponseDTO.RecommendedDishItemDTO toRecommendedDishItem(FoodItemDTO food) {
+        double weightG = food.getServingWeightG() != null && food.getServingWeightG() > 0 ? food.getServingWeightG() : 200.0;
+        double density = food.getDensityGPerCm3() != null && food.getDensityGPerCm3() > 0 ? food.getDensityGPerCm3() : 1.0;
+        double factor = weightG / 100.0;
+        return MealRecommendationResponseDTO.RecommendedDishItemDTO.builder()
+                .foodCode(food.getFoodCode())
+                .displayName(food.getDisplayName())
+                .category(food.getCategory())
+                .suggestedWeightG(Math.round(weightG * 10.0) / 10.0)
+                .suggestedVolumeCm3(Math.round((weightG / density) * 10.0) / 10.0)
+                .estimatedKcal(Math.round(((food.getKcalPer100g() != null ? food.getKcalPer100g() : 0.0) * factor) * 10.0) / 10.0)
+                .proteinG(Math.round(((food.getProteinPer100g() != null ? food.getProteinPer100g() : 0.0) * factor) * 10.0) / 10.0)
+                .carbG(Math.round(((food.getCarbPer100g() != null ? food.getCarbPer100g() : 0.0) * factor) * 10.0) / 10.0)
+                .fatG(Math.round(((food.getFatPer100g() != null ? food.getFatPer100g() : 0.0) * factor) * 10.0) / 10.0)
+                .emoji(food.getEmoji() != null ? food.getEmoji() : "🍲")
+                .iconType(food.getIconType() != null ? food.getIconType() : "salad")
+                .iconBgColor(food.getIconBgColor() != null ? food.getIconBgColor() : "#E0F2F1")
+                .iconColor(food.getIconColor() != null ? food.getIconColor() : "#0D9488")
+                .build();
+    }
+
+    private MealRecommendationResponseDTO.RecommendedDishItemDTO toRecommendedDishItem(
+            RagRecommendationResponseDTO.RecommendedDishDTO dto,
+            Map<String, FoodItemDTO> catalogByCode) {
+        String key = dto.getFoodCode() != null ? dto.getFoodCode().trim().toUpperCase(Locale.ROOT) : "";
+        FoodItemDTO ref = catalogByCode.get(key);
+        boolean isCombo = key.startsWith("COMBO_");
+        return MealRecommendationResponseDTO.RecommendedDishItemDTO.builder()
+                .foodCode(dto.getFoodCode())
+                .displayName(dto.getDisplayName())
+                .category(dto.getCategory() != null ? dto.getCategory() : (ref != null ? ref.getCategory() : "Eat Clean"))
+                .suggestedWeightG(dto.getSuggestedWeightG())
+                .suggestedVolumeCm3(dto.getSuggestedVolumeCm3())
+                .estimatedKcal(dto.getEstimatedKcal())
+                .proteinG(dto.getProteinG())
+                .carbG(dto.getCarbG())
+                .fatG(dto.getFatG())
+                .matchScore(dto.getMatchScore())
+                .suitabilityNote(dto.getSuitabilityNote())
+                .emoji(ref != null && ref.getEmoji() != null ? ref.getEmoji() : (isCombo ? "🥗" : "🍲"))
+                .iconType(ref != null && ref.getIconType() != null ? ref.getIconType() : "salad")
+                .iconBgColor(ref != null && ref.getIconBgColor() != null ? ref.getIconBgColor() : (isCombo ? "#E6F4EA" : "#E0F2F1"))
+                .iconColor(ref != null && ref.getIconColor() != null ? ref.getIconColor() : (isCombo ? "#137333" : "#0D9488"))
+                .build();
     }
 
     private String buildBaselineAdvice(FoodItemDTO chosenDish, BigDecimal remainingKcal, String mealType, String status) {
@@ -327,28 +488,56 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
             BigDecimal targetKcal,
             BigDecimal consumedKcal,
             BigDecimal remainingKcal,
+            RecommendationReadModelStore.TodayMacros todayMacros,
             String searchCategory,
             List<String> recentCodes,
+            List<String> recentMealNames,
             List<String> healthConditions,
             List<String> allergies,
             List<FoodItemDTO> candidatePool) {
 
         double safeRemaining = Math.max(0.0, remainingKcal.doubleValue());
-        double targetMealKcal = Math.max(200.0, Math.min(safeRemaining > 0 ? safeRemaining : 400.0, targetKcal.doubleValue() * 0.35));
+        double weightKg = (user != null && user.getWeightKg() != null && user.getWeightKg() > 25.0)
+                ? user.getWeightKg()
+                : 65.0;
+        double dailyProteinFactor = "GAIN_WEIGHT".equalsIgnoreCase(goal) || "GAIN_MUSCLE".equalsIgnoreCase(goal)
+                ? 2.0
+                : ("LOSE_WEIGHT".equalsIgnoreCase(goal) ? 1.8 : 1.4);
+        double dailyProteinTargetG = Math.round((weightKg * dailyProteinFactor) * 10.0) / 10.0;
+        double consumedProteinG = (todayMacros != null && todayMacros.proteinG() != null)
+                ? todayMacros.proteinG().doubleValue()
+                : 0.0;
+        double consumedCarbG = (todayMacros != null && todayMacros.carbG() != null)
+                ? todayMacros.carbG().doubleValue()
+                : 0.0;
+        double consumedFatG = (todayMacros != null && todayMacros.fatG() != null)
+                ? todayMacros.fatG().doubleValue()
+                : 0.0;
+        double remainingProteinG = Math.max(0.0, dailyProteinTargetG - consumedProteinG);
+
+        double mealShare = "SNACK".equalsIgnoreCase(searchCategory) ? 0.20 : 0.35;
+        double targetMealKcal = Math.max(200.0, Math.min(safeRemaining > 0 ? safeRemaining : 400.0, targetKcal.doubleValue() * mealShare));
+        double baseMealProtein = "GAIN_WEIGHT".equalsIgnoreCase(goal) ? 32.0 : ("LOSE_WEIGHT".equalsIgnoreCase(goal) ? 28.0 : 22.0);
+        double targetMealProteinG = Math.max(15.0, Math.min(50.0, remainingProteinG > 0 ? Math.max(baseMealProtein, remainingProteinG * 0.4) : baseMealProtein));
 
         RagRecommendationRequestDTO.UserContextDTO userCtx = RagRecommendationRequestDTO.UserContextDTO.builder()
                 .userId(user != null ? user.getId() : null)
                 .username(cleanUser)
                 .fitnessGoal(goal)
-                .weightKg(user != null && user.getWeightKg() != null ? user.getWeightKg() : 65.0)
+                .weightKg(weightKg)
                 .heightCm(user != null && user.getHeightCm() != null ? user.getHeightCm() : 170.0)
                 .dailyCalorieGoal(targetKcal.intValue())
                 .todayConsumedKcal(consumedKcal.doubleValue())
                 .remainingKcalToday(safeRemaining)
+                .todayConsumedProteinG(consumedProteinG)
+                .todayConsumedCarbG(consumedCarbG)
+                .todayConsumedFatG(consumedFatG)
+                .dailyProteinTargetG(dailyProteinTargetG)
                 .targetMealType(searchCategory.toUpperCase(Locale.ROOT))
                 .targetMealKcal(targetMealKcal)
-                .targetMealProteinG("GAIN_WEIGHT".equalsIgnoreCase(goal) ? 30.0 : 22.0)
+                .targetMealProteinG(Math.round(targetMealProteinG * 10.0) / 10.0)
                 .alreadyEatenFoods(recentCodes != null ? recentCodes : Collections.emptyList())
+                .recentMealNames(recentMealNames != null ? recentMealNames : Collections.emptyList())
                 .healthConditions(healthConditions)
                 .allergies(allergies)
                 .build();
@@ -365,6 +554,8 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
                         .proteinPer100g(f.getProteinPer100g() != null ? f.getProteinPer100g() : 5.0)
                         .carbPer100g(f.getCarbPer100g() != null ? f.getCarbPer100g() : 10.0)
                         .fatPer100g(f.getFatPer100g() != null ? f.getFatPer100g() : 2.0)
+                        .allergenTags(parseCodeList(f.getAllergenTags()))
+                        .conditionRisks(parseCodeList(f.getConditionRisks()))
                         .emoji(f.getEmoji() != null ? f.getEmoji() : "🍲")
                         .iconType(f.getIconType() != null ? f.getIconType() : "salad")
                         .iconBgColor(f.getIconBgColor() != null ? f.getIconBgColor() : "#FFEFE6")
@@ -382,10 +573,10 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
         if (dishes == null || dishes.isEmpty() || allergies == null || allergies.isEmpty()) {
             return dishes;
         }
-        List<FoodItemDTO> safe = dishes.stream()
+        // Strict clinical hard-block: NEVER fall back to returning allergenic dishes when safe list is empty
+        return dishes.stream()
                 .filter(d -> !isAllergenicDish(d, allergies))
                 .collect(Collectors.toList());
-        return safe.isEmpty() ? dishes : safe;
     }
 
     private boolean isAllergenicDish(FoodItemDTO dish, List<String> allergies) {

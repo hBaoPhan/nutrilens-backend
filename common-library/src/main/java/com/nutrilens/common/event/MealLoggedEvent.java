@@ -32,6 +32,10 @@ public class MealLoggedEvent {
     private String action; // CREATED, UPDATED, DELETED
     private BigDecimal mealKcal;
     private BigDecimal todayTotalKcal;
+    private BigDecimal todayTotalProteinG;
+    private BigDecimal todayTotalCarbG;
+    private BigDecimal todayTotalFatG;
     private String logDate; // yyyy-MM-dd
     private List<String> foodCodes;
+    private List<String> foodNames;
 }

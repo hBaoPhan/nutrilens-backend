@@ -20,7 +20,10 @@ public class RagRecommendationResponseDTO {
     private Double remainingKcalToday;
     private String aiReasoningSummary;
     private String modelSource;
+    private String recommendationType; // SINGLE_DISH, EAT_CLEAN_COMBO, NO_SAFE_MATCH
     private List<RecommendedDishDTO> recommendedDishes;
+    private List<RecommendedDishDTO> comboItems;
+    private List<String> clinicalWarnings;
 
     @Data
     @Builder
