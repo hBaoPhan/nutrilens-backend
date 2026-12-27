@@ -49,6 +49,14 @@ public interface MealLogRepository extends JpaRepository<MealLog, Long> {
             @Param("startDate") LocalDateTime startDate,
             @Param("endDate") LocalDateTime endDate);
 
+    @Query("SELECT COALESCE(SUM(m.totalProteinG), 0), COALESCE(SUM(m.totalCarbG), 0), COALESCE(SUM(m.totalFatG), 0) " +
+           "FROM MealLog m WHERE LOWER(m.username) = LOWER(:username) AND " +
+           "m.loggedAt >= :startDate AND m.loggedAt < :endDate")
+    List<Object[]> sumTodayMacrosByUsernameAndDateRange(
+            @Param("username") String username,
+            @Param("startDate") LocalDateTime startDate,
+            @Param("endDate") LocalDateTime endDate);
+
     @EntityGraph(attributePaths = "items")
     @Query("SELECT m FROM MealLog m WHERE " +
            "(:username IS NULL OR LOWER(m.username) = LOWER(:username)) AND " +

@@ -30,14 +30,25 @@ public class RecommendationReadModelStore {
 
     private static final String KEY_USER_PREFIX = "rec:user:";
     private static final String KEY_KCAL_PREFIX = "rec:today-kcal:";
+    private static final String KEY_MACROS_PREFIX = "rec:today-macros:";
     private static final String KEY_WATER_PREFIX = "rec:today-water:";
     private static final String KEY_RECENT_FOODS_PREFIX = "rec:recent-foods:";
+    private static final String KEY_RECENT_NAMES_PREFIX = "rec:recent-names:";
     private static final String KEY_FOOD_CATALOG = "rec:foods-catalog";
     private static final String KEY_PROCESSED_EVENT_PREFIX = "rec:processed-event:";
     private static final String KEY_NEXT_MEAL_PREFIX = "rec:next-meal:";
+    private static final String KEY_USER_CACHE_VER_PREFIX = "rec:next-meal-ver:user:";
+    private static final String KEY_GLOBAL_CACHE_VER = "rec:next-meal-ver:global";
     public static final String KEY_SHARED_CATALOG_VERSION = "nutrilens:catalog:version";
 
     private static final int MAX_RECENT_FOODS = 5;
+    private static final int MAX_RECENT_MEAL_NAMES = 8;
+
+    public record TodayMacros(BigDecimal proteinG, BigDecimal carbG, BigDecimal fatG) {
+        public static TodayMacros zero() {
+            return new TodayMacros(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+        }
+    }
 
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
@@ -267,17 +278,97 @@ public class RecommendationReadModelStore {
         }
     }
 
+    public Optional<TodayMacros> getTodayMacros(String username, LocalDate date) {
+        if (redisTemplate == null || username == null || date == null) {
+            return Optional.empty();
+        }
+        try {
+            String json = redisTemplate.opsForValue().get(macrosKey(username, date.toString()));
+            if (json == null || json.isBlank()) {
+                return Optional.empty();
+            }
+            return Optional.of(objectMapper.readValue(json, TodayMacros.class));
+        } catch (Exception ex) {
+            return Optional.empty();
+        }
+    }
+
+    public void saveTodayMacros(String username, String logDate, BigDecimal proteinG, BigDecimal carbG, BigDecimal fatG) {
+        if (redisTemplate == null || username == null || logDate == null) {
+            return;
+        }
+        if (proteinG == null && carbG == null && fatG == null) {
+            return;
+        }
+        try {
+            TodayMacros payload = new TodayMacros(
+                    proteinG != null ? proteinG : BigDecimal.ZERO,
+                    carbG != null ? carbG : BigDecimal.ZERO,
+                    fatG != null ? fatG : BigDecimal.ZERO
+            );
+            redisTemplate.opsForValue().set(
+                    macrosKey(username, logDate),
+                    objectMapper.writeValueAsString(payload),
+                    Duration.ofHours(24)
+            );
+        } catch (Exception ex) {
+            log.warn("[REC STORE] Failed to cache today macros for '{}': {}", username, ex.getMessage());
+        }
+    }
+
+    public List<String> getRecentMealNames(String username) {
+        if (redisTemplate == null || username == null || username.isBlank()) {
+            return Collections.emptyList();
+        }
+        try {
+            String json = redisTemplate.opsForValue().get(KEY_RECENT_NAMES_PREFIX + username.trim().toLowerCase());
+            if (json == null || json.isBlank()) {
+                return Collections.emptyList();
+            }
+            return objectMapper.readValue(json, new TypeReference<List<String>>() {});
+        } catch (Exception ex) {
+            return Collections.emptyList();
+        }
+    }
+
+    public void recordRecentMealNames(String username, List<String> newMealNames) {
+        if (redisTemplate == null || username == null || newMealNames == null || newMealNames.isEmpty()) {
+            return;
+        }
+        try {
+            Set<String> merged = new LinkedHashSet<>();
+            for (String name : newMealNames) {
+                if (name != null && !name.isBlank()) {
+                    merged.add(name.trim());
+                }
+            }
+            for (String existing : getRecentMealNames(username)) {
+                if (merged.size() >= MAX_RECENT_MEAL_NAMES) {
+                    break;
+                }
+                merged.add(existing);
+            }
+            List<String> bounded = new ArrayList<>(merged).subList(0, Math.min(merged.size(), MAX_RECENT_MEAL_NAMES));
+            redisTemplate.opsForValue().set(
+                    KEY_RECENT_NAMES_PREFIX + username.trim().toLowerCase(),
+                    objectMapper.writeValueAsString(bounded),
+                    Duration.ofHours(24)
+            );
+        } catch (Exception ex) {
+            log.warn("[REC STORE] Failed to record recent meal names for '{}': {}", username, ex.getMessage());
+        }
+    }
+
     public void evictUserRecommendationCache(String username) {
         if (redisTemplate == null || username == null || username.isBlank()) {
             return;
         }
         try {
-            Set<String> keys = redisTemplate.keys(KEY_NEXT_MEAL_PREFIX + username.trim().toLowerCase() + ":*");
-            if (keys != null && !keys.isEmpty()) {
-                redisTemplate.delete(keys);
-            }
+            String verKey = KEY_USER_CACHE_VER_PREFIX + username.trim().toLowerCase();
+            redisTemplate.opsForValue().increment(verKey);
+            redisTemplate.expire(verKey, Duration.ofDays(7));
         } catch (Exception ex) {
-            log.warn("[REC STORE] Failed to evict next-meal cache for '{}': {}", username, ex.getMessage());
+            log.warn("[REC STORE] Failed to bump next-meal cache version for '{}': {}", username, ex.getMessage());
         }
     }
 
@@ -286,17 +377,34 @@ public class RecommendationReadModelStore {
             return;
         }
         try {
-            Set<String> keys = redisTemplate.keys(KEY_NEXT_MEAL_PREFIX + "*");
-            if (keys != null && !keys.isEmpty()) {
-                redisTemplate.delete(keys);
-            }
+            redisTemplate.opsForValue().increment(KEY_GLOBAL_CACHE_VER);
+            redisTemplate.expire(KEY_GLOBAL_CACHE_VER, Duration.ofDays(30));
         } catch (Exception ex) {
-            log.warn("[REC STORE] Failed to evict all next-meal caches: {}", ex.getMessage());
+            log.warn("[REC STORE] Failed to bump global next-meal cache version: {}", ex.getMessage());
         }
     }
 
     private String nextMealKey(String username, String cacheSignature) {
-        return KEY_NEXT_MEAL_PREFIX + username.trim().toLowerCase() + ":" + cacheSignature;
+        String normUser = username.trim().toLowerCase();
+        String globalVer = readVersionToken(KEY_GLOBAL_CACHE_VER);
+        String userVer = readVersionToken(KEY_USER_CACHE_VER_PREFIX + normUser);
+        return KEY_NEXT_MEAL_PREFIX + normUser + ":g" + globalVer + ":u" + userVer + ":" + cacheSignature;
+    }
+
+    private String readVersionToken(String key) {
+        if (redisTemplate == null) {
+            return "0";
+        }
+        try {
+            String val = redisTemplate.opsForValue().get(key);
+            return (val == null || val.isBlank()) ? "0" : val.trim();
+        } catch (Exception ex) {
+            return "0";
+        }
+    }
+
+    private String macrosKey(String username, String logDate) {
+        return KEY_MACROS_PREFIX + username.trim().toLowerCase() + ":" + logDate;
     }
 
     private String kcalKey(String username, String logDate) {
