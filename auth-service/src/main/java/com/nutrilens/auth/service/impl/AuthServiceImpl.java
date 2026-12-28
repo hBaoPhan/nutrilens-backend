@@ -12,6 +12,7 @@ import com.nutrilens.auth.dto.UpdateProfileRequestDTO;
 import com.nutrilens.auth.dto.VerifyRegistrationOtpRequestDTO;
 import com.nutrilens.auth.entity.RefreshToken;
 import com.nutrilens.auth.entity.User;
+import com.nutrilens.auth.event.AuthKafkaEventPublisher;
 import com.nutrilens.auth.repository.RefreshTokenRepository;
 import com.nutrilens.auth.repository.UserRepository;
 import com.nutrilens.auth.security.JwtTokenProvider;
@@ -20,6 +21,7 @@ import com.nutrilens.auth.service.AuthService;
 import com.nutrilens.auth.service.GoogleTokenVerifierService;
 import com.nutrilens.auth.service.RegistrationOtpService;
 import com.nutrilens.common.dto.response.UserSummaryDTO;
+import com.nutrilens.common.event.EmailNotificationEvent;
 import com.nutrilens.common.event.UserProfileUpdatedEvent;
 import com.nutrilens.common.exception.BadRequestException;
 import com.nutrilens.common.exception.EntityNotFoundException;
@@ -28,6 +30,7 @@ import com.nutrilens.common.security.JwtUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -36,7 +39,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Base64;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -62,6 +67,14 @@ public class AuthServiceImpl implements AuthService {
 
     @Autowired(required = false)
     private GoogleTokenVerifierService googleTokenVerifierService;
+
+    @Autowired(required = false)
+    private AuthKafkaEventPublisher authKafkaEventPublisher;
+
+    @Value("${nutrilens.auth.security-email-alerts-enabled:true}")
+    private boolean securityEmailAlertsEnabled = true;
+
+    private static final DateTimeFormatter ALERT_TIME_FMT = DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy");
 
     @Override
     @Transactional
@@ -287,6 +300,8 @@ public class AuthServiceImpl implements AuthService {
             log.warn("[AUTH SERVICE] Refresh token replay detected for userId={}; revoked & blacklisted all active sessions", stored.getUserId());
             recordAudit(stored.getUserId(), "user#" + stored.getUserId(), "REFRESH_REPLAY_DETECTED", metadata,
                     "Revoked refresh token replayed; all active sessions invalidated");
+            userRepository.findById(stored.getUserId()).ifPresent(u ->
+                    publishSecurityAlertEmailNow(u, EmailNotificationEvent.TYPE_SESSION_REPLAY_ALERT, metadata));
             throw new UnauthorizedException("Unauthorized: Refresh token has been revoked");
         }
 
@@ -466,7 +481,40 @@ public class AuthServiceImpl implements AuthService {
         // Invalidate all existing refresh-token sessions and blacklist their Access JWTs across devices
         revokeAllActiveSessionsAndBlacklist(user.getId());
         recordAudit(user.getId(), user.getUsername(), "PASSWORD_CHANGED", metadata, null);
+        publishSecurityAlertEmailAfterCommit(user, EmailNotificationEvent.TYPE_PASSWORD_CHANGED, metadata);
         log.info("[AUTH SERVICE] Password changed and all active sessions revoked & blacklisted for user '{}'", user.getUsername());
+    }
+
+    private void publishSecurityAlertEmailAfterCommit(User user, String alertType, ClientRequestMetadata metadata) {
+        if (!securityEmailAlertsEnabled || eventPublisher == null || user == null
+                || user.getEmail() == null || user.getEmail().isBlank()) {
+            return;
+        }
+        eventPublisher.publishEvent(buildSecurityAlertEvent(user, alertType, metadata));
+    }
+
+    private void publishSecurityAlertEmailNow(User user, String alertType, ClientRequestMetadata metadata) {
+        if (!securityEmailAlertsEnabled || authKafkaEventPublisher == null || user == null
+                || user.getEmail() == null || user.getEmail().isBlank()) {
+            return;
+        }
+        authKafkaEventPublisher.publishEmailNow(buildSecurityAlertEvent(user, alertType, metadata));
+    }
+
+    private EmailNotificationEvent buildSecurityAlertEvent(User user, String alertType, ClientRequestMetadata metadata) {
+        ClientRequestMetadata safeMeta = metadata != null ? metadata : ClientRequestMetadata.unknown();
+        return EmailNotificationEvent.builder()
+                .notificationType(alertType)
+                .recipientEmail(user.getEmail())
+                .recipientName(user.getFullName())
+                .username(user.getUsername())
+                .templateData(Map.of(
+                        "deviceName", safeMeta.getDeviceName() != null ? safeMeta.getDeviceName() : "Unknown Device",
+                        "platform", safeMeta.getPlatform() != null ? safeMeta.getPlatform() : "UNKNOWN",
+                        "ipAddress", safeMeta.getIpAddress() != null ? safeMeta.getIpAddress() : "unknown",
+                        "occurredAt", LocalDateTime.now().format(ALERT_TIME_FMT)
+                ))
+                .build();
     }
 
     private void publishUserProfileUpdated(User user) {

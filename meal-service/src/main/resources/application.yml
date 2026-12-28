@@ -28,12 +28,27 @@ spring:
       hibernate:
         format_sql: false
         dialect: org.hibernate.dialect.MySQLDialect
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     template:
       observation-enabled: true
+    listener:
+      observation-enabled: true
+    consumer:
+      group-id: meal-service-group
+      auto-offset-reset: earliest
+      key-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.key.delegate.class: org.apache.kafka.common.serialization.StringDeserializer
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
+        spring.json.trusted.packages: com.nutrilens.common.event
     producer:
-      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      key-serializer: org.springframework.kafka.common.serialization.StringSerializer
       value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
       acks: all
       retries: 3
@@ -44,6 +59,9 @@ spring:
 nutrilens:
   kafka:
     enabled: ${KAFKA_ENABLED:true}
+  digest:
+    enabled: ${WEEKLY_DIGEST_ENABLED:false}
+    weekly-cron: ${WEEKLY_DIGEST_CRON:0 0 20 * * SUN}
 
 eureka:
   client:

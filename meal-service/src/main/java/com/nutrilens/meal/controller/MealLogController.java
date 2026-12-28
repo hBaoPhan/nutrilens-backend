@@ -7,11 +7,14 @@ import com.nutrilens.meal.dto.CreateMealLogRequestDTO;
 import com.nutrilens.meal.dto.ExternalFoodDiscoveryDTO;
 import com.nutrilens.meal.dto.MealLogResponseDTO;
 import com.nutrilens.meal.dto.UpdateMealLogRequestDTO;
+import com.nutrilens.meal.job.WeeklyDigestSchedulerJob;
+import com.nutrilens.meal.service.DailyAnalyticsProjectionService;
 import com.nutrilens.meal.service.MealLogService;
 import io.swagger.v3.oas.annotations.Hidden;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -22,6 +25,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequiredArgsConstructor
@@ -29,6 +33,12 @@ import java.util.List;
 public class MealLogController {
 
     private final MealLogService mealLogService;
+
+    @Autowired(required = false)
+    private DailyAnalyticsProjectionService dailyAnalyticsProjectionService;
+
+    @Autowired(required = false)
+    private WeeklyDigestSchedulerJob weeklyDigestSchedulerJob;
 
     @Value("${security.internal-token}")
     private String internalServiceToken;
@@ -168,5 +178,33 @@ public class MealLogController {
             @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_ROLE, required = false) String gatewayRole) {
         SecurityHeaderUtils.requireRole(gatewayRole, SecurityHeaderUtils.ROLE_ADMIN);
         return ResponseEntity.ok(mealLogService.getExternalFoodDiscoveries(limit));
+    }
+
+    @PostMapping("/api/v1/admin/stats/rebuild-projections")
+    public ResponseEntity<Map<String, Object>> rebuildAnalyticsProjections(
+            @RequestParam(defaultValue = "90") int days,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_ROLE, required = false) String gatewayRole) {
+        SecurityHeaderUtils.requireRole(gatewayRole, SecurityHeaderUtils.ROLE_ADMIN);
+        int rebuilt = dailyAnalyticsProjectionService != null
+                ? dailyAnalyticsProjectionService.rebuildProjections(days)
+                : 0;
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "rebuiltDays", rebuilt
+        ));
+    }
+
+    @PostMapping("/api/v1/admin/stats/trigger-weekly-digest")
+    public ResponseEntity<Map<String, Object>> triggerWeeklyDigest(
+            @RequestParam(required = false) String username,
+            @RequestHeader(value = SecurityHeaderUtils.HEADER_USER_ROLE, required = false) String gatewayRole) {
+        SecurityHeaderUtils.requireRole(gatewayRole, SecurityHeaderUtils.ROLE_ADMIN);
+        int queued = weeklyDigestSchedulerJob != null
+                ? weeklyDigestSchedulerJob.dispatchWeeklyDigest(username)
+                : 0;
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "queuedEmails", queued
+        ));
     }
 }

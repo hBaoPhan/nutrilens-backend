@@ -99,4 +99,11 @@ public interface MealLogRepository extends JpaRepository<MealLog, Long> {
 
     @Query("SELECT COALESCE(AVG(m.totalProteinG), 0), COALESCE(AVG(m.totalCarbG), 0), COALESCE(AVG(m.totalFatG), 0) FROM MealLog m")
     List<Object[]> findAverageMacros();
+
+    List<MealLog> findByLoggedAtGreaterThanEqualAndLoggedAtLessThan(LocalDateTime startDate, LocalDateTime endDate);
+
+    @Query("SELECT m.loggedAt FROM MealLog m WHERE LOWER(m.username) = LOWER(:username) AND m.loggedAt >= :since ORDER BY m.loggedAt DESC")
+    List<LocalDateTime> findLoggedTimestampsByUsernameSince(
+            @Param("username") String username,
+            @Param("since") LocalDateTime since);
 }

@@ -3,7 +3,9 @@ package com.nutrilens.auth.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nutrilens.auth.dto.OtpRequestResponseDTO;
 import com.nutrilens.auth.dto.RegisterRequestDTO;
+import com.nutrilens.auth.event.AuthKafkaEventPublisher;
 import com.nutrilens.auth.repository.UserRepository;
+import com.nutrilens.common.event.EmailNotificationEvent;
 import com.nutrilens.common.exception.BadRequestException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -104,5 +106,47 @@ class RegistrationOtpServiceTest {
 
         // Even real OTP is now invalidated
         assertThrows(BadRequestException.class, () -> otpService.verifyAndConsumeOtp("brute@example.com", realOtp));
+    }
+
+    @Test
+    void requestOtp_asyncKafkaMode_neverIncludesPlaintextOtpInKafkaPayload() {
+        AuthKafkaEventPublisher publisher = mock(AuthKafkaEventPublisher.class);
+        when(userRepository.existsByUsername("asyncuser")).thenReturn(false);
+        when(userRepository.existsByEmailIgnoreCase("async@example.com")).thenReturn(false);
+        when(brevoEmailService.isConfigured()).thenReturn(true);
+        when(publisher.publishEmailNow(any(EmailNotificationEvent.class))).thenReturn(true);
+
+        otpService.setAuthKafkaEventPublisher(publisher);
+        otpService.setAsyncEmailEnabled(true);
+
+        RegisterRequestDTO req = RegisterRequestDTO.builder()
+                .username("asyncuser")
+                .email("async@example.com")
+                .fullName("Async User")
+                .password("Secret123!")
+                .build();
+
+        OtpRequestResponseDTO resp = otpService.requestOtp(req);
+        assertTrue(resp.getSuccess());
+        assertTrue(Boolean.TRUE.equals(resp.getQueued()));
+
+        ArgumentCaptor<EmailNotificationEvent> captor = ArgumentCaptor.forClass(EmailNotificationEvent.class);
+        verify(publisher, times(1)).publishEmailNow(captor.capture());
+        verify(brevoEmailService, never()).sendRegistrationOtpEmail(any(), any(), any(), anyInt());
+
+        EmailNotificationEvent event = captor.getValue();
+        assertEquals(EmailNotificationEvent.TYPE_REGISTER_OTP, event.getNotificationType());
+        assertNotNull(event.getEphemeralDispatchKey());
+
+        // Plaintext OTP exists ONLY in ephemeral Redis/fallback slot, never inside Kafka templateData
+        String ephemeralOtp = otpService.readEphemeralOtp(event.getEphemeralDispatchKey());
+        assertNotNull(ephemeralOtp);
+        assertTrue(ephemeralOtp.matches("^\\d{6}$"));
+        assertFalse(event.getTemplateData().values().contains(ephemeralOtp));
+
+        // Consumer reads OTP and verifies cleanly
+        RegistrationOtpService.PendingRegistration pending =
+                otpService.verifyAndConsumeOtp("async@example.com", ephemeralOtp);
+        assertEquals("asyncuser", pending.getUsername());
     }
 }
