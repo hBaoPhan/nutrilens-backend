@@ -74,6 +74,18 @@ public class FoodDensity {
     @Column(name = "condition_risks", length = 150)
     private String conditionRisks;
 
+    @Column(name = "glycemic_index")
+    private Integer glycemicIndex;
+
+    @Column(name = "sodium_mg_per_100g", precision = 7, scale = 2)
+    private BigDecimal sodiumMgPer100g;
+
+    @Column(name = "purine_mg_per_100g", precision = 7, scale = 2)
+    private BigDecimal purineMgPer100g;
+
+    @Column(name = "saturated_fat_g_per_100g", precision = 6, scale = 2)
+    private BigDecimal saturatedFatGPer100g;
+
     @Column(name = "is_highlighted_more")
     private Boolean isHighlightedMore = false;
 

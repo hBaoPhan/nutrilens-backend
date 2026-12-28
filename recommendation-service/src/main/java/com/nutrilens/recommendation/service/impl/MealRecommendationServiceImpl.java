@@ -581,11 +581,12 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
 
     private boolean isAllergenicDish(FoodItemDTO dish, List<String> allergies) {
         if (dish == null) return false;
+        Set<String> expandedAllergies = expandAllergyTaxonomy(allergies);
         // 1. Primary defense: DB-driven allergen_tags (automatically covers all 58 classes + Admin Flywheel foods)
         List<String> dbAllergenTags = parseCodeList(dish.getAllergenTags());
         if (!dbAllergenTags.isEmpty()) {
-            for (String allergy : allergies) {
-                if (dbAllergenTags.contains(allergy)) {
+            for (String tag : dbAllergenTags) {
+                if (expandedAllergies.contains(tag)) {
                     return true;
                 }
             }
@@ -593,7 +594,7 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
         // 2. Defense-in-depth fallback: canonical code & Vietnamese keyword matching
         String code = dish.getFoodCode() != null ? dish.getFoodCode().trim().toUpperCase(Locale.ROOT) : "";
         String name = dish.getDisplayName() != null ? dish.getDisplayName().trim().toLowerCase(Locale.ROOT) : "";
-        for (String allergy : allergies) {
+        for (String allergy : expandedAllergies) {
             Set<String> blockedCodes = ALLERGY_EXCLUDED_CODES.get(allergy);
             if (blockedCodes != null && blockedCodes.contains(code)) {
                 return true;
@@ -610,6 +611,25 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
         return false;
     }
 
+    private Set<String> expandAllergyTaxonomy(List<String> allergies) {
+        Set<String> expanded = new java.util.LinkedHashSet<>();
+        if (allergies == null) return expanded;
+        for (String raw : allergies) {
+            if (raw == null || raw.isBlank()) continue;
+            String base = raw.split(":", 2)[0].trim().toUpperCase(Locale.ROOT);
+            if (base.isEmpty() || "NONE".equals(base)) continue;
+            expanded.add(base);
+            if ("SEAFOOD".equals(base)) {
+                expanded.add("CRUSTACEAN");
+                expanded.add("FISH");
+                expanded.add("MOLLUSK");
+            } else if ("CRUSTACEAN".equals(base) || "FISH".equals(base) || "MOLLUSK".equals(base)) {
+                expanded.add("SEAFOOD");
+            }
+        }
+        return expanded;
+    }
+
     private List<String> parseCodeList(String csv) {
         if (csv == null || csv.isBlank()) {
             return Collections.emptyList();
@@ -617,7 +637,8 @@ public class MealRecommendationServiceImpl implements MealRecommendationService 
         return Arrays.stream(csv.split(","))
                 .map(String::trim)
                 .filter(s -> !s.isBlank())
-                .map(s -> s.toUpperCase(Locale.ROOT))
+                .map(s -> s.split(":", 2)[0].trim().toUpperCase(Locale.ROOT))
+                .filter(s -> !s.isBlank() && !"NONE".equals(s))
                 .distinct()
                 .collect(Collectors.toList());
     }

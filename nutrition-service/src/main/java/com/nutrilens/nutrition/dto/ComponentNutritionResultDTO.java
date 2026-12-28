@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 @Data
 @Builder
@@ -24,4 +25,12 @@ public class ComponentNutritionResultDTO {
     private BigDecimal fatGrams;
     private String recognitionSource;
     private Boolean externalDish;
+    private List<String> allergenTags;
+    private List<String> conditionRisks;
+    private List<FoodAllergenDetailDTO> allergenDetails;
+    private Integer glycemicIndex;
+    private BigDecimal glycemicLoad;
+    private BigDecimal estimatedSodiumMg;
+    private BigDecimal estimatedPurineMg;
+    private BigDecimal estimatedSaturatedFatG;
 }

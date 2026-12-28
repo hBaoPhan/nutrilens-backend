@@ -24,4 +24,5 @@ public class MultiNutritionAnalysisResponseDTO {
     private Integer runningMinutesNeeded;
     private Integer briskWalkingMinutesNeeded;
     private List<ComponentNutritionResultDTO> components;
+    private ClinicalEvaluationDTO clinicalEvaluation;
 }
