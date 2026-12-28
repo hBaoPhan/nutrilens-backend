@@ -412,7 +412,7 @@ public class AuthServiceImpl implements AuthService {
             user.setHealthConditions(normalizeCodeList(request.getHealthConditions()));
         }
         if (request.getAllergies() != null) {
-            user.setAllergies(normalizeCodeList(request.getAllergies()));
+            user.setAllergies(normalizeAllergyList(request.getAllergies()));
         }
 
         User updatedUser = userRepository.save(user);
@@ -500,6 +500,37 @@ public class AuthServiceImpl implements AuthService {
                 .filter(s -> !s.isEmpty())
                 .map(String::toUpperCase)
                 .distinct()
+                .collect(java.util.stream.Collectors.joining(","));
+    }
+
+    /**
+     * Normalizes allergy CSV entries supporting optional severity suffixes
+     * (e.g. "SEAFOOD:SEVERE,DAIRY:MILD,PEANUT"). Deduplicates by base allergen
+     * code and retains SEVERE if a duplicate has mixed severities.
+     */
+    private String normalizeAllergyList(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        java.util.Map<String, String> normalized = new java.util.LinkedHashMap<>();
+        for (String token : raw.split(",")) {
+            String trimmed = token.trim().toUpperCase(java.util.Locale.ROOT);
+            if (trimmed.isEmpty() || "NONE".equals(trimmed)) {
+                continue;
+            }
+            String[] parts = trimmed.split(":", 2);
+            String code = parts[0].trim();
+            if (code.isEmpty() || !code.matches("^[A-Z0-9_]+$")) {
+                continue;
+            }
+            String severity = (parts.length > 1 && "MILD".equals(parts[1].trim())) ? "MILD" : "SEVERE";
+            String existing = normalized.get(code);
+            if (existing == null || "SEVERE".equals(severity)) {
+                normalized.put(code, severity);
+            }
+        }
+        return normalized.entrySet().stream()
+                .map(e -> "MILD".equals(e.getValue()) ? e.getKey() + ":MILD" : e.getKey())
                 .collect(java.util.stream.Collectors.joining(","));
     }
 

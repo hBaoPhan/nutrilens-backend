@@ -3,12 +3,16 @@ package com.nutrilens.nutrition.service.impl;
 import com.nutrilens.common.dto.response.FoodItemDTO;
 import com.nutrilens.common.exception.EntityNotFoundException;
 import com.nutrilens.nutrition.dto.*;
+import com.nutrilens.nutrition.entity.FoodAllergenProfile;
 import com.nutrilens.nutrition.entity.FoodDensity;
+import com.nutrilens.nutrition.repository.FoodAllergenProfileRepository;
 import com.nutrilens.nutrition.repository.FoodDensityRepository;
 import com.nutrilens.nutrition.repository.NutritionTipRepository;
+import com.nutrilens.nutrition.service.ClinicalSafetyEvaluatorService;
 import com.nutrilens.nutrition.service.NutritionEngineService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 @Service
@@ -28,6 +33,12 @@ public class NutritionEngineServiceImpl implements NutritionEngineService {
 
     private final FoodDensityRepository foodDensityRepository;
     private final NutritionTipRepository nutritionTipRepository;
+
+    @Autowired(required = false)
+    private FoodAllergenProfileRepository foodAllergenProfileRepository;
+
+    @Autowired(required = false)
+    private ClinicalSafetyEvaluatorService clinicalSafetyEvaluatorService;
 
     private static final BigDecimal RUNNING_MET = BigDecimal.valueOf(8.3);
     private static final BigDecimal WALKING_MET = BigDecimal.valueOf(3.8);
@@ -105,6 +116,24 @@ public class NutritionEngineServiceImpl implements NutritionEngineService {
         BigDecimal totalF = BigDecimal.ZERO;
 
         List<ComponentNutritionResultDTO> components = new ArrayList<>();
+        List<ClinicalSafetyEvaluatorService.EvaluatedComponentInput> clinicalInputs = new ArrayList<>();
+
+        List<String> requestedCodes = request.getComponents().stream()
+                .map(VolumetricComponentItemDTO::getFoodCode)
+                .filter(Objects::nonNull)
+                .map(c -> c.trim().toUpperCase())
+                .filter(c -> !c.isEmpty())
+                .distinct()
+                .collect(Collectors.toList());
+
+        Map<String, List<FoodAllergenProfile>> profilesByCode = Collections.emptyMap();
+        if (foodAllergenProfileRepository != null && !requestedCodes.isEmpty()) {
+            List<FoodAllergenProfile> fetchedProfiles = foodAllergenProfileRepository.findByFoodCodeIn(requestedCodes);
+            if (fetchedProfiles != null && !fetchedProfiles.isEmpty()) {
+                profilesByCode = fetchedProfiles.stream()
+                        .collect(Collectors.groupingBy(p -> p.getFoodCode().trim().toUpperCase()));
+            }
+        }
 
         for (VolumetricComponentItemDTO comp : request.getComponents()) {
             String normalizedCode = comp.getFoodCode() != null ? comp.getFoodCode().trim().toUpperCase() : "";
@@ -135,7 +164,7 @@ public class NutritionEngineServiceImpl implements NutritionEngineService {
                         ? "GEMINI_CATALOG"
                         : "YOLO_CATALOG";
 
-                components.add(ComponentNutritionResultDTO.builder()
+                ComponentNutritionResultDTO resultDto = ComponentNutritionResultDTO.builder()
                         .foodCode(food.getFoodCode())
                         .displayName(food.getDisplayName())
                         .foodType(food.getFoodType())
@@ -148,7 +177,17 @@ public class NutritionEngineServiceImpl implements NutritionEngineService {
                         .fatGrams(f)
                         .recognitionSource(catalogSource)
                         .externalDish(Boolean.FALSE)
-                        .build());
+                        .build();
+                components.add(resultDto);
+                clinicalInputs.add(new ClinicalSafetyEvaluatorService.EvaluatedComponentInput(
+                        resultDto,
+                        food,
+                        profilesByCode.getOrDefault(food.getFoodCode().trim().toUpperCase(), Collections.emptyList()),
+                        comp.getAllergenTags(),
+                        comp.getConditionRisks(),
+                        comp.getAllergenPresence(),
+                        comp.getVisualAllergenNotes()
+                ));
             } else if (comp.getInlineNutrition() != null
                     && (normalizedCode.startsWith("CUSTOM_") || normalizedCode.startsWith("AI_"))) {
                 InlineNutritionDTO inline = comp.getInlineNutrition();
@@ -180,7 +219,7 @@ public class NutritionEngineServiceImpl implements NutritionEngineService {
                         ? inline.getFoodType().trim().toUpperCase()
                         : "COMPOSITE_DISH";
 
-                components.add(ComponentNutritionResultDTO.builder()
+                ComponentNutritionResultDTO resultDto = ComponentNutritionResultDTO.builder()
                         .foodCode(normalizedCode)
                         .displayName(safeDisplayName)
                         .foodType(safeFoodType)
@@ -193,11 +232,26 @@ public class NutritionEngineServiceImpl implements NutritionEngineService {
                         .fatGrams(f)
                         .recognitionSource("GEMINI_EXTERNAL")
                         .externalDish(Boolean.TRUE)
-                        .build());
+                        .build();
+                components.add(resultDto);
+                clinicalInputs.add(new ClinicalSafetyEvaluatorService.EvaluatedComponentInput(
+                        resultDto,
+                        null,
+                        Collections.emptyList(),
+                        comp.getAllergenTags(),
+                        comp.getConditionRisks(),
+                        comp.getAllergenPresence(),
+                        comp.getVisualAllergenNotes()
+                ));
             } else {
                 throw new EntityNotFoundException("Food component not found: " + comp.getFoodCode());
             }
         }
+
+        ClinicalSafetyEvaluatorService evaluator = clinicalSafetyEvaluatorService != null
+                ? clinicalSafetyEvaluatorService
+                : new ClinicalSafetyEvaluatorService();
+        ClinicalEvaluationDTO clinicalEvaluation = evaluator.evaluateMeal(clinicalInputs, request);
 
         int runningMins = computeExerciseDuration(totalKcal, RUNNING_MET, request.getUserWeightKg());
         int walkingMins = computeExerciseDuration(totalKcal, WALKING_MET, request.getUserWeightKg());
@@ -214,6 +268,7 @@ public class NutritionEngineServiceImpl implements NutritionEngineService {
                 .runningMinutesNeeded(runningMins)
                 .briskWalkingMinutesNeeded(walkingMins)
                 .components(components)
+                .clinicalEvaluation(clinicalEvaluation)
                 .build();
     }
 

@@ -5,12 +5,15 @@ import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
 
 @Data
 @Builder
@@ -28,10 +31,21 @@ public class VolumetricComponentItemDTO {
 
     @NotNull(message = "Component portion ratio is required")
     @DecimalMin(value = "0.05", message = "Portion ratio cannot be under 5%")
-    @DecimalMax(value = "1.00", message = "Portion ratio cannot exceed 100%")
+    @DecimalMax(value = "2.50", message = "Portion ratio cannot exceed 250%")
     @Builder.Default
     private BigDecimal portionRatio = BigDecimal.ONE;
 
     @Valid
     private InlineNutritionDTO inlineNutrition;
+
+    @Size(max = 15, message = "At most 15 allergen tags per component")
+    private List<String> allergenTags;
+
+    @Size(max = 10, message = "At most 10 condition risks per component")
+    private List<String> conditionRisks;
+
+    private Map<String, String> allergenPresence;
+
+    @Size(max = 300, message = "Visual allergen notes cannot exceed 300 characters")
+    private String visualAllergenNotes;
 }

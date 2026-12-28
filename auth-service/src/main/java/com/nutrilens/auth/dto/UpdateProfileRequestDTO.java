@@ -47,6 +47,6 @@ public class UpdateProfileRequestDTO {
     private String healthConditions;
 
     @Size(max = 255, message = "Danh sách dị ứng tối đa 255 ký tự")
-    @Pattern(regexp = "^[A-Za-z0-9_,\\s]*$", message = "Mã dị ứng chỉ chứa chữ cái, số và dấu phẩy")
+    @Pattern(regexp = "^[A-Za-z0-9_,:\\s]*$", message = "Mã dị ứng chỉ chứa chữ cái, số, dấu hai chấm và dấu phẩy")
     private String allergies;
 }
