@@ -16,4 +16,6 @@ public class OtpRequestResponseDTO {
     private String email;
     private int expiresInSeconds;
     private int resendCooldownSeconds;
+    @Builder.Default
+    private Boolean queued = false;
 }

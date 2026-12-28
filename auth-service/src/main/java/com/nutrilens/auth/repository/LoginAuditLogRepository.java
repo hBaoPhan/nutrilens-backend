@@ -6,6 +6,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
+
 @Repository
 public interface LoginAuditLogRepository extends JpaRepository<LoginAuditLog, Long> {
 
@@ -17,4 +19,9 @@ public interface LoginAuditLogRepository extends JpaRepository<LoginAuditLog, Lo
 
     Page<LoginAuditLog> findByUsernameIgnoreCaseAndEventTypeIgnoreCaseOrderByLoggedAtDesc(
             String username, String eventType, Pageable pageable);
+
+    boolean existsByUserIdAndEventTypeIn(Long userId, Collection<String> eventTypes);
+
+    boolean existsByUserIdAndDeviceNameAndPlatformAndEventTypeIn(
+            Long userId, String deviceName, String platform, Collection<String> eventTypes);
 }

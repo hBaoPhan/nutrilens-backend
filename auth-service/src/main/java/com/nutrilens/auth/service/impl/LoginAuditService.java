@@ -6,14 +6,17 @@ import com.nutrilens.auth.dto.LoginAuditLogResponseDTO;
 import com.nutrilens.auth.entity.LoginAuditLog;
 import com.nutrilens.auth.entity.RefreshToken;
 import com.nutrilens.auth.entity.User;
+import com.nutrilens.auth.event.AuthKafkaEventPublisher;
 import com.nutrilens.auth.repository.LoginAuditLogRepository;
 import com.nutrilens.auth.repository.RefreshTokenRepository;
 import com.nutrilens.auth.repository.UserRepository;
 import com.nutrilens.auth.security.TokenBlacklistService;
+import com.nutrilens.common.event.AuthAuditEvent;
 import com.nutrilens.common.exception.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -27,8 +30,9 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * Records authentication audit trails in an independent REQUIRES_NEW transaction so failed login
- * attempts are durably persisted even when the caller transaction rolls back on exception.
+ * Publishes authentication audit trails asynchronously to Kafka (with automatic synchronous
+ * REQUIRES_NEW persistence fallback when Kafka is disabled or unavailable so failed login
+ * attempts are durably preserved even when caller transactions roll back).
  */
 @Service
 @RequiredArgsConstructor
@@ -42,7 +46,20 @@ public class LoginAuditService {
     @Autowired(required = false)
     private TokenBlacklistService tokenBlacklistService;
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Autowired(required = false)
+    private AuthKafkaEventPublisher authKafkaEventPublisher;
+
+    @Value("${nutrilens.auth.async-audit-enabled:true}")
+    private boolean asyncAuditEnabled = true;
+
+    public void setAuthKafkaEventPublisher(AuthKafkaEventPublisher authKafkaEventPublisher) {
+        this.authKafkaEventPublisher = authKafkaEventPublisher;
+    }
+
+    public void setAsyncAuditEnabled(boolean asyncAuditEnabled) {
+        this.asyncAuditEnabled = asyncAuditEnabled;
+    }
+
     public void recordEvent(
             Long userId,
             String username,
@@ -57,7 +74,7 @@ public class LoginAuditService {
                 ? failureReason.substring(0, 255)
                 : failureReason;
 
-        LoginAuditLog entry = LoginAuditLog.builder()
+        AuthAuditEvent event = AuthAuditEvent.builder()
                 .userId(userId)
                 .username(safeUser)
                 .eventType(eventType)
@@ -69,9 +86,41 @@ public class LoginAuditService {
                 .loggedAt(LocalDateTime.now())
                 .build();
 
+        if (asyncAuditEnabled && authKafkaEventPublisher != null && authKafkaEventPublisher.publishAuditEvent(event)) {
+            log.debug("[AUTH AUDIT] Enqueued async audit event={} user='{}' ip={}", eventType, safeUser, safeMeta.getIpAddress());
+            return;
+        }
+
+        persistAuditEvent(event);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void persistAuditEvent(AuthAuditEvent event) {
+        if (event == null) {
+            return;
+        }
+        String safeUser = (event.getUsername() != null && !event.getUsername().isBlank())
+                ? event.getUsername().trim().substring(0, Math.min(event.getUsername().trim().length(), 50))
+                : "unknown";
+        String safeReason = (event.getFailureReason() != null && event.getFailureReason().length() > 255)
+                ? event.getFailureReason().substring(0, 255)
+                : event.getFailureReason();
+
+        LoginAuditLog entry = LoginAuditLog.builder()
+                .userId(event.getUserId())
+                .username(safeUser)
+                .eventType(event.getEventType())
+                .ipAddress(event.getIpAddress() != null ? event.getIpAddress() : "unknown")
+                .deviceName(event.getDeviceName() != null ? event.getDeviceName() : "Unknown Device")
+                .platform(event.getPlatform() != null ? event.getPlatform() : "UNKNOWN")
+                .userAgent(event.getUserAgent())
+                .failureReason(safeReason)
+                .loggedAt(event.getLoggedAt() != null ? event.getLoggedAt() : LocalDateTime.now())
+                .build();
+
         loginAuditLogRepository.save(entry);
         log.info("[AUTH AUDIT] event={} user='{}' ip={} device='{}' platform={}",
-                eventType, safeUser, safeMeta.getIpAddress(), safeMeta.getDeviceName(), safeMeta.getPlatform());
+                entry.getEventType(), safeUser, entry.getIpAddress(), entry.getDeviceName(), entry.getPlatform());
     }
 
     @Transactional(readOnly = true)

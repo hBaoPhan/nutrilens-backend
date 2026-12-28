@@ -3,7 +3,9 @@ package com.nutrilens.auth.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nutrilens.auth.dto.OtpRequestResponseDTO;
 import com.nutrilens.auth.dto.RegisterRequestDTO;
+import com.nutrilens.auth.event.AuthKafkaEventPublisher;
 import com.nutrilens.auth.repository.UserRepository;
+import com.nutrilens.common.event.EmailNotificationEvent;
 import com.nutrilens.common.exception.BadRequestException;
 import com.nutrilens.common.security.JwtUtils;
 import lombok.AllArgsConstructor;
@@ -23,12 +25,15 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Manages secure 6-digit email registration OTPs in Redis (with thread-safe in-memory fallback for unit tests).
  * Security properties:
- * - OTP is generated via SecureRandom and stored ONLY as SHA-256(email:otp), never plaintext.
+ * - OTP is generated via SecureRandom and stored ONLY as SHA-256(email:otp) in pending registration state.
+ * - For async Kafka delivery, plaintext OTP NEVER enters Kafka: it is placed in a 120s ephemeral Redis
+ *   dispatch slot referenced by UUID and deleted immediately after Brevo delivery.
  * - Password is BCrypt-encoded before storing in Redis pending registration cache.
  * - Enforces 60s resend cooldown, max 5 sends/hour, and max 5 verification attempts per OTP.
  */
@@ -40,6 +45,8 @@ public class RegistrationOtpService {
     private static final String KEY_PENDING_PREFIX = "nutrilens:auth:otp:reg:";
     private static final String KEY_COOLDOWN_PREFIX = "nutrilens:auth:otp:cooldown:";
     private static final String KEY_RATE_PREFIX = "nutrilens:auth:otp:rate:";
+    private static final String KEY_DISPATCH_PREFIX = "nutrilens:auth:otp:dispatch:";
+    private static final Duration EPHEMERAL_DISPATCH_TTL = Duration.ofSeconds(120);
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
@@ -48,6 +55,9 @@ public class RegistrationOtpService {
 
     @Autowired(required = false)
     private StringRedisTemplate redisTemplate;
+
+    @Autowired(required = false)
+    private AuthKafkaEventPublisher authKafkaEventPublisher;
 
     @Value("${nutrilens.auth.otp.ttl-seconds:300}")
     private int otpTtlSeconds = 300;
@@ -61,6 +71,9 @@ public class RegistrationOtpService {
     @Value("${nutrilens.auth.otp.max-verify-attempts:5}")
     private int maxVerifyAttempts = 5;
 
+    @Value("${nutrilens.auth.async-email-enabled:true}")
+    private boolean asyncEmailEnabled = true;
+
     // Fallback storage when Redis is unavailable (e.g., standalone unit tests)
     private final Map<String, FallbackEntry> fallbackStore = new ConcurrentHashMap<>();
 
@@ -73,6 +86,14 @@ public class RegistrationOtpService {
         this.passwordEncoder = passwordEncoder;
         this.brevoEmailService = brevoEmailService;
         this.objectMapper = objectMapper;
+    }
+
+    public void setAuthKafkaEventPublisher(AuthKafkaEventPublisher authKafkaEventPublisher) {
+        this.authKafkaEventPublisher = authKafkaEventPublisher;
+    }
+
+    public void setAsyncEmailEnabled(boolean asyncEmailEnabled) {
+        this.asyncEmailEnabled = asyncEmailEnabled;
     }
 
     public OtpRequestResponseDTO requestOtp(RegisterRequestDTO request) {
@@ -99,10 +120,7 @@ public class RegistrationOtpService {
         String otpCode = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
         String otpHash = hashOtp(email, otpCode);
         String encodedPassword = passwordEncoder.encode(request.getPassword());
-
-        // Dispatch via Brevo BEFORE storing pending record so transient email errors don't lock cooldown
         int expiryMinutes = Math.max(1, otpTtlSeconds / 60);
-        brevoEmailService.sendRegistrationOtpEmail(email, fullName, otpCode, expiryMinutes);
 
         PendingRegistration pending = PendingRegistration.builder()
                 .username(username)
@@ -114,9 +132,55 @@ public class RegistrationOtpService {
                 .attempts(0)
                 .build();
 
-        savePending(email, pending);
-        setCooldown(email);
-        incrementHourlySendCount(email);
+        boolean queuedAsync = false;
+        if (asyncEmailEnabled && authKafkaEventPublisher != null) {
+            // Fast-fail if Brevo credentials are missing so misconfigured servers return 400 immediately
+            if (!brevoEmailService.isConfigured()) {
+                throw new BadRequestException("Dịch vụ gửi email OTP (Brevo) chưa được cấu hình trên máy chủ");
+            }
+            String dispatchKey = storeEphemeralOtp(otpCode);
+            savePending(email, pending);
+            setCooldown(email);
+            incrementHourlySendCount(email);
+
+            EmailNotificationEvent emailEvent = EmailNotificationEvent.builder()
+                    .notificationType(EmailNotificationEvent.TYPE_REGISTER_OTP)
+                    .recipientEmail(email)
+                    .recipientName(fullName)
+                    .username(username)
+                    .ephemeralDispatchKey(dispatchKey)
+                    .templateData(Map.of("expiryMinutes", String.valueOf(expiryMinutes)))
+                    .expiresAtEpochMs(System.currentTimeMillis() + otpTtlSeconds * 1000L)
+                    .build();
+
+            queuedAsync = authKafkaEventPublisher.publishEmailNow(emailEvent);
+            if (!queuedAsync) {
+                // Broker unreachable -> clean ephemeral slot and fall back to synchronous send
+                deleteEphemeralOtp(dispatchKey);
+                try {
+                    brevoEmailService.sendRegistrationOtpEmail(email, fullName, otpCode, expiryMinutes);
+                } catch (Exception ex) {
+                    deletePending(email);
+                    clearCooldown(email);
+                    if (ex instanceof BadRequestException bre) {
+                        throw bre;
+                    }
+                    throw new BadRequestException("Không thể gửi email xác thực OTP qua Brevo. Vui lòng thử lại sau.");
+                }
+            }
+        } else {
+            // Synchronous path (e.g., Kafka disabled or standalone unit tests)
+            try {
+                brevoEmailService.sendRegistrationOtpEmail(email, fullName, otpCode, expiryMinutes);
+            } catch (BadRequestException bre) {
+                throw bre;
+            } catch (Exception ex) {
+                throw new BadRequestException("Không thể gửi email xác thực OTP qua Brevo. Vui lòng thử lại sau.");
+            }
+            savePending(email, pending);
+            setCooldown(email);
+            incrementHourlySendCount(email);
+        }
 
         return OtpRequestResponseDTO.builder()
                 .success(true)
@@ -124,7 +188,68 @@ public class RegistrationOtpService {
                 .email(email)
                 .expiresInSeconds(otpTtlSeconds)
                 .resendCooldownSeconds(resendCooldownSeconds)
+                .queued(queuedAsync)
                 .build();
+    }
+
+    /**
+     * Reads the ephemeral OTP for async email dispatch (without deleting until delivery succeeds).
+     */
+    public String readEphemeralOtp(String dispatchKey) {
+        if (dispatchKey == null || dispatchKey.isBlank()) {
+            return null;
+        }
+        String key = KEY_DISPATCH_PREFIX + dispatchKey.trim();
+        if (redisTemplate != null) {
+            try {
+                String value = redisTemplate.opsForValue().get(key);
+                if (value != null && !value.isBlank()) {
+                    return value;
+                }
+            } catch (Exception ex) {
+                log.warn("[OTP] Redis read failed for ephemeral dispatch key: {}", ex.getMessage());
+            }
+        }
+        FallbackEntry entry = fallbackStore.get(key);
+        if (entry != null) {
+            if (System.currentTimeMillis() <= entry.expiresAtMs()) {
+                return entry.value();
+            }
+            fallbackStore.remove(key);
+        }
+        return null;
+    }
+
+    /**
+     * Deletes the ephemeral OTP slot immediately after successful Brevo delivery.
+     */
+    public void deleteEphemeralOtp(String dispatchKey) {
+        if (dispatchKey == null || dispatchKey.isBlank()) {
+            return;
+        }
+        String key = KEY_DISPATCH_PREFIX + dispatchKey.trim();
+        fallbackStore.remove(key);
+        if (redisTemplate != null) {
+            try {
+                redisTemplate.delete(key);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private String storeEphemeralOtp(String otpCode) {
+        String dispatchId = UUID.randomUUID().toString();
+        String key = KEY_DISPATCH_PREFIX + dispatchId;
+        if (redisTemplate != null) {
+            try {
+                redisTemplate.opsForValue().set(key, otpCode, EPHEMERAL_DISPATCH_TTL);
+                return dispatchId;
+            } catch (Exception ex) {
+                log.warn("[OTP] Redis write failed for ephemeral dispatch key, using local fallback: {}", ex.getMessage());
+            }
+        }
+        fallbackStore.put(key, new FallbackEntry(otpCode, System.currentTimeMillis() + EPHEMERAL_DISPATCH_TTL.toMillis()));
+        return dispatchId;
     }
 
     public PendingRegistration verifyAndConsumeOtp(String rawEmail, String rawOtpCode) {

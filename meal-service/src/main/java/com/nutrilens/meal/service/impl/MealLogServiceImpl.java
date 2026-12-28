@@ -17,6 +17,7 @@ import com.nutrilens.meal.dto.ExternalFoodDiscoveryDTO;
 import com.nutrilens.meal.dto.MealItemResponseDTO;
 import com.nutrilens.meal.dto.MealLogResponseDTO;
 import com.nutrilens.meal.dto.UpdateMealLogRequestDTO;
+import com.nutrilens.meal.entity.DailyMealAnalyticsProjection;
 import com.nutrilens.meal.entity.DailyWaterIntake;
 import com.nutrilens.meal.entity.MealItem;
 import com.nutrilens.meal.entity.MealLog;
@@ -25,6 +26,7 @@ import com.nutrilens.meal.repository.ChatMessageRepository;
 import com.nutrilens.meal.repository.DailyWaterIntakeRepository;
 import com.nutrilens.meal.repository.MealItemRepository;
 import com.nutrilens.meal.repository.MealLogRepository;
+import com.nutrilens.meal.service.DailyAnalyticsProjectionService;
 import com.nutrilens.meal.service.MealLogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -74,6 +76,9 @@ public class MealLogServiceImpl implements MealLogService {
 
     @Autowired(required = false)
     private ChatMessageRepository chatMessageRepository;
+
+    @Autowired(required = false)
+    private DailyAnalyticsProjectionService dailyAnalyticsProjectionService;
 
     private static final BigDecimal RUNNING_MET = BigDecimal.valueOf(8.3);
     private static final BigDecimal WALKING_MET = BigDecimal.valueOf(3.8);
@@ -462,6 +467,9 @@ public class MealLogServiceImpl implements MealLogService {
                 .mealType(mealLog.getMealType())
                 .action(action)
                 .mealKcal(mealLog.getTotalKcal() != null ? mealLog.getTotalKcal() : BigDecimal.ZERO)
+                .mealProteinG(mealLog.getTotalProteinG() != null ? mealLog.getTotalProteinG() : BigDecimal.ZERO)
+                .mealCarbG(mealLog.getTotalCarbG() != null ? mealLog.getTotalCarbG() : BigDecimal.ZERO)
+                .mealFatG(mealLog.getTotalFatG() != null ? mealLog.getTotalFatG() : BigDecimal.ZERO)
                 .todayTotalKcal(todayTotal)
                 .todayTotalProteinG(todayProtein)
                 .todayTotalCarbG(todayCarb)
@@ -634,35 +642,69 @@ public class MealLogServiceImpl implements MealLogService {
                     .build();
         }
 
-        // 6. Daily Activity Trend
-        List<MealLog> windowLogs = mealLogRepository.findByLoggedAtGreaterThanEqual(windowStart);
-        Map<String, List<MealLog>> logsByDate = new HashMap<>();
-        if (windowLogs != null) {
-            for (MealLog m : windowLogs) {
-                if (m.getLoggedAt() != null) {
-                    String key = m.getLoggedAt().toLocalDate().toString();
-                    logsByDate.computeIfAbsent(key, k -> new ArrayList<>()).add(m);
+        // 6. Daily Activity Trend (CQRS Projection-first O(days) lookup, with automatic live fallback)
+        List<AdminSystemStatsResponseDTO.DailyTrendPointDTO> dailyTrend = new ArrayList<>();
+        boolean projectionBacked = false;
+        if (dailyAnalyticsProjectionService != null) {
+            try {
+                List<DailyMealAnalyticsProjection> projections = dailyAnalyticsProjectionService.getProjections(startDate, today);
+                if (projections != null && !projections.isEmpty()) {
+                    Map<String, DailyMealAnalyticsProjection> byDate = new HashMap<>();
+                    for (DailyMealAnalyticsProjection p : projections) {
+                        if (p.getStatDate() != null) {
+                            byDate.put(p.getStatDate().toString(), p);
+                        }
+                    }
+                    for (int i = 0; i < safeDays; i++) {
+                        String dateKey = startDate.plusDays(i).toString();
+                        DailyMealAnalyticsProjection p = byDate.get(dateKey);
+                        long scans = p != null && p.getMealScans() != null ? p.getMealScans() : 0L;
+                        BigDecimal dayAvgKcal = (p != null && scans > 0 && p.getTotalKcal() != null)
+                                ? p.getTotalKcal().divide(BigDecimal.valueOf(scans), 1, RoundingMode.HALF_UP)
+                                : BigDecimal.ZERO;
+                        dailyTrend.add(AdminSystemStatsResponseDTO.DailyTrendPointDTO.builder()
+                                .date(dateKey)
+                                .mealScans(scans)
+                                .newUsers(dailyRegistrations.getOrDefault(dateKey, 0L))
+                                .avgKcal(dayAvgKcal)
+                                .build());
+                    }
+                    projectionBacked = true;
                 }
+            } catch (Exception ex) {
+                log.debug("[MEAL SERVICE] Daily projection read skipped, falling back to live aggregation: {}", ex.getMessage());
             }
         }
 
-        List<AdminSystemStatsResponseDTO.DailyTrendPointDTO> dailyTrend = new ArrayList<>();
-        for (int i = 0; i < safeDays; i++) {
-            String dateKey = startDate.plusDays(i).toString();
-            List<MealLog> dayLogs = logsByDate.getOrDefault(dateKey, Collections.emptyList());
-            BigDecimal dayAvgKcal = BigDecimal.ZERO;
-            if (!dayLogs.isEmpty()) {
-                BigDecimal sum = dayLogs.stream()
-                        .map(m -> m.getTotalKcal() != null ? m.getTotalKcal() : BigDecimal.ZERO)
-                        .reduce(BigDecimal.ZERO, BigDecimal::add);
-                dayAvgKcal = sum.divide(BigDecimal.valueOf(dayLogs.size()), 1, RoundingMode.HALF_UP);
+        if (!projectionBacked) {
+            List<MealLog> windowLogs = mealLogRepository.findByLoggedAtGreaterThanEqual(windowStart);
+            Map<String, List<MealLog>> logsByDate = new HashMap<>();
+            if (windowLogs != null) {
+                for (MealLog m : windowLogs) {
+                    if (m.getLoggedAt() != null) {
+                        String key = m.getLoggedAt().toLocalDate().toString();
+                        logsByDate.computeIfAbsent(key, k -> new ArrayList<>()).add(m);
+                    }
+                }
             }
-            dailyTrend.add(AdminSystemStatsResponseDTO.DailyTrendPointDTO.builder()
-                    .date(dateKey)
-                    .mealScans(dayLogs.size())
-                    .newUsers(dailyRegistrations.getOrDefault(dateKey, 0L))
-                    .avgKcal(dayAvgKcal)
-                    .build());
+
+            for (int i = 0; i < safeDays; i++) {
+                String dateKey = startDate.plusDays(i).toString();
+                List<MealLog> dayLogs = logsByDate.getOrDefault(dateKey, Collections.emptyList());
+                BigDecimal dayAvgKcal = BigDecimal.ZERO;
+                if (!dayLogs.isEmpty()) {
+                    BigDecimal sum = dayLogs.stream()
+                            .map(m -> m.getTotalKcal() != null ? m.getTotalKcal() : BigDecimal.ZERO)
+                            .reduce(BigDecimal.ZERO, BigDecimal::add);
+                    dayAvgKcal = sum.divide(BigDecimal.valueOf(dayLogs.size()), 1, RoundingMode.HALF_UP);
+                }
+                dailyTrend.add(AdminSystemStatsResponseDTO.DailyTrendPointDTO.builder()
+                        .date(dateKey)
+                        .mealScans(dayLogs.size())
+                        .newUsers(dailyRegistrations.getOrDefault(dateKey, 0L))
+                        .avgKcal(dayAvgKcal)
+                        .build());
+            }
         }
 
         // 7. Chat stats
@@ -698,6 +740,7 @@ public class MealLogServiceImpl implements MealLogService {
                 .waterGoalCompletionRate(waterGoalCompletionRate)
                 .totalChatConversations(totalChatConversations)
                 .totalChatMessages(totalChatMessages)
+                .projectionBacked(projectionBacked)
                 .dailyActivityTrend(dailyTrend)
                 .topScannedFoods(topFoods)
                 .mealTypeDistribution(mealTypeDist)

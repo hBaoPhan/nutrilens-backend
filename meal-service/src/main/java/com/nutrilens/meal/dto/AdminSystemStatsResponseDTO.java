@@ -36,6 +36,7 @@ public class AdminSystemStatsResponseDTO {
     private BigDecimal waterGoalCompletionRate;
     private long totalChatConversations;
     private long totalChatMessages;
+    private boolean projectionBacked;
 
     private List<DailyTrendPointDTO> dailyActivityTrend;
     private List<TopFoodStatDTO> topScannedFoods;

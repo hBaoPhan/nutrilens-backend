@@ -32,6 +32,17 @@ spring:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     template:
       observation-enabled: true
+    listener:
+      observation-enabled: true
+    consumer:
+      group-id: auth-service-group
+      auto-offset-reset: earliest
+      key-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.key.delegate.class: org.apache.kafka.common.serialization.StringDeserializer
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
+        spring.json.trusted.packages: com.nutrilens.common.event
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
@@ -45,6 +56,11 @@ nutrilens:
   kafka:
     enabled: ${KAFKA_ENABLED:true}
   auth:
+    async-email-enabled: ${AUTH_ASYNC_EMAIL_ENABLED:true}
+    async-audit-enabled: ${AUTH_ASYNC_AUDIT_ENABLED:true}
+    security-email-alerts-enabled: ${AUTH_SECURITY_EMAIL_ALERTS_ENABLED:true}
+    brute-force-window-seconds: ${AUTH_BRUTE_FORCE_WINDOW_SECONDS:300}
+    brute-force-threshold: ${AUTH_BRUTE_FORCE_THRESHOLD:5}
     refresh-cleanup:
       cron: ${REFRESH_CLEANUP_CRON:0 0 3 * * *}
       grace-days: ${REFRESH_CLEANUP_GRACE_DAYS:7}

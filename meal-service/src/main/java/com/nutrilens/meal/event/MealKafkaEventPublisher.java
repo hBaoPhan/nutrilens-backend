@@ -1,5 +1,6 @@
 package com.nutrilens.meal.event;
 
+import com.nutrilens.common.event.EmailNotificationEvent;
 import com.nutrilens.common.event.KafkaTopics;
 import com.nutrilens.common.event.MealLoggedEvent;
 import com.nutrilens.common.event.WaterUpdatedEvent;
@@ -58,6 +59,29 @@ public class MealKafkaEventPublisher {
                     });
         } catch (Exception ex) {
             log.warn("[MEAL KAFKA] Kafka broker unavailable while publishing water event: {}", ex.getMessage());
+        }
+    }
+
+    public boolean publishEmailNotification(EmailNotificationEvent event) {
+        if (event == null || event.getRecipientEmail() == null || event.getRecipientEmail().isBlank()) {
+            return false;
+        }
+        String key = event.getRecipientEmail().trim().toLowerCase();
+        try {
+            kafkaTemplate.send(KafkaTopics.NOTIFICATION_EMAIL, key, event)
+                    .whenComplete((result, ex) -> {
+                        if (ex != null) {
+                            log.warn("[MEAL KAFKA] Failed to publish {} type={} eventId={}: {}",
+                                    KafkaTopics.NOTIFICATION_EMAIL, event.getNotificationType(), event.getEventId(), ex.getMessage());
+                        } else {
+                            log.debug("[MEAL KAFKA] Published {} type={} eventId={}",
+                                    KafkaTopics.NOTIFICATION_EMAIL, event.getNotificationType(), event.getEventId());
+                        }
+                    });
+            return true;
+        } catch (Exception ex) {
+            log.warn("[MEAL KAFKA] Kafka broker unavailable while publishing email notification: {}", ex.getMessage());
+            return false;
         }
     }
 }
